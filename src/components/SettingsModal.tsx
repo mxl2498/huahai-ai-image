@@ -1,11 +1,15 @@
 import { useEffect, useState, useCallback } from 'react'
 import { normalizeBaseUrl, queryBalance, fetchModels } from '../lib/api'
 import { useStore, clearAllData } from '../store'
-import { DEFAULT_SETTINGS, PROVIDER_CONFIG, type AppSettings, type Provider } from '../types'
+import { DEFAULT_SETTINGS, DEFAULT_PROVIDERS, getAllProviders, getProviderConfig, type AppSettings, type ProviderConfig } from '../types'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { isNative } from '../lib/platform'
 import { checkForUpdate, APP_VERSION } from '../lib/version'
+
+function genProviderKey(): string {
+  return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+}
 
 export default function SettingsModal() {
   const showSettings = useStore((s) => s.showSettings)
@@ -33,6 +37,11 @@ export default function SettingsModal() {
   const [modelsError, setModelsError] = useState<string | null>(null)
   const [showModelList, setShowModelList] = useState(false)
 
+  // 供应商管理
+  const [showProviderPicker, setShowProviderPicker] = useState(false)
+  const [editing, setEditing] = useState<ProviderConfig | null>(null)
+  const [isNew, setIsNew] = useState(false)
+
   useEffect(() => {
     if (showSettings) {
       setDraft(settings)
@@ -43,6 +52,8 @@ export default function SettingsModal() {
         setBalance(null)
         setBalanceError(null)
       }
+      setEditing(null)
+      setIsNew(false)
     }
   }, [showSettings, settings])
 
@@ -88,12 +99,12 @@ export default function SettingsModal() {
   }
 
   const commitSettings = (nextDraft: AppSettings) => {
-    const normalizedDraft = {
+    const normalizedDraft: AppSettings = {
       ...nextDraft,
       baseUrl: normalizeBaseUrl(nextDraft.baseUrl.trim() || DEFAULT_SETTINGS.baseUrl),
       apiKey: nextDraft.apiKey,
-      grsaiApiKey: nextDraft.grsaiApiKey,
-      pangyuApiKey: nextDraft.pangyuApiKey,
+      providerKeys: nextDraft.providerKeys || {},
+      customProviders: nextDraft.customProviders || [],
       model: nextDraft.model.trim() || DEFAULT_SETTINGS.model,
       timeout: Number(nextDraft.timeout) || DEFAULT_SETTINGS.timeout,
       updateRepo: (nextDraft.updateRepo || '').trim(),
@@ -142,23 +153,80 @@ export default function SettingsModal() {
     })
   }
 
-  const switchProvider = (key: Provider) => {
-    const cfg = PROVIDER_CONFIG[key]
-    commitSettings({ ...draft, provider: key, baseUrl: cfg.baseUrl, model: cfg.model })
+  const providers = getAllProviders(draft.customProviders)
+  const currentCfg = getProviderConfig({ provider: draft.provider, customProviders: draft.customProviders })
+
+  // 切换供应商
+  const switchProvider = (key: string) => {
+    const cfg = providers.find((p) => p.key === key)
+    if (!cfg) return
+    // 保存当前 key
+    const keys = { ...(draft.providerKeys || {}) }
+    if (draft.apiKey) keys[draft.provider] = draft.apiKey
+    commitSettings({
+      ...draft,
+      provider: key,
+      providerKeys: keys,
+      apiKey: keys[key] || '',
+      baseUrl: cfg.baseUrl,
+      model: cfg.model,
+    })
+    setShowProviderPicker(false)
     setModels([])
     setModelsError(null)
     setShowModelList(false)
   }
 
-  const mobile = typeof window !== 'undefined' && (isNative() || window.innerWidth < 768)
+  // 保存供应商（新增或编辑）
+  const saveProvider = (cfg: ProviderConfig) => {
+    const customs = [...(draft.customProviders || [])].filter((p) => p.key !== cfg.key)
+    customs.push(cfg)
+    const next = {
+      ...draft,
+      customProviders: customs,
+      provider: cfg.key,
+      baseUrl: normalizeBaseUrl(cfg.baseUrl),
+      model: cfg.model,
+      apiKey: (draft.providerKeys || {})[cfg.key] || draft.apiKey || '',
+    }
+    setEditing(null)
+    setIsNew(false)
+    commitSettings(next)
+    showToast(isNew ? '供应商已添加' : '供应商已保存', 'success')
+  }
 
+  const deleteProvider = (key: string) => {
+    const cfg = providers.find((p) => p.key === key)
+    if (!cfg) return
+    const isDefault = DEFAULT_PROVIDERS.some((d) => d.key === key)
+    const message = isDefault
+      ? `确定要删除「${cfg.label}」吗？默认供应商删除后可随时重新添加。`
+      : `确定要删除「${cfg.label}」吗？`
+    setConfirmDialog({
+      title: '删除供应商',
+      message,
+      action: () => {
+        const customs = (draft.customProviders || []).filter((p) => p.key !== key)
+        const keys = { ...(draft.providerKeys || {}) }
+        delete keys[key]
+        let next: AppSettings = { ...draft, customProviders: customs, providerKeys: keys }
+        if (draft.provider === key) {
+          const first = getAllProviders(customs)[0]
+          next = { ...next, provider: first?.key || 'grsai', baseUrl: first?.baseUrl || '', model: first?.model || '', apiKey: keys[first?.key || ''] || '' }
+        }
+        commitSettings(next)
+        showToast('供应商已删除', 'info')
+      },
+    })
+  }
+
+  const mobile = typeof window !== 'undefined' && (isNative() || window.innerWidth < 768)
   const inputCls = 'w-full rounded-xl border border-gray-200/70 bg-white/60 px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-orange-400'
 
   return (
     <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="absolute inset-0 bg-black/30 backdrop-blur-sm animate-overlay-in" onClick={handleClose} />
       <div className={`relative z-10 w-full max-w-md sm:rounded-3xl rounded-t-3xl border border-white/50 bg-white/95 p-5 shadow-2xl ring-1 ring-black/5 ${mobile ? 'animate-bottom-sheet-in' : 'animate-modal-in'} overflow-y-auto sm:max-h-[85vh] max-h-[92vh]`} style={{ paddingBottom: 'calc(1.25rem + var(--safe-bottom))' }}>
-        {/* 拖拽条（移动端） */}
         <div className="flex justify-center mb-3 sm:hidden">
           <div className="w-10 h-1 rounded-full bg-gray-300" />
         </div>
@@ -192,50 +260,165 @@ export default function SettingsModal() {
               API 配置
             </h4>
             <div className="space-y-4">
-              {/* 供应商切换 */}
+              {/* 当前供应商选择 */}
               <div className="block">
                 <span className="block text-xs text-gray-500 mb-1.5">供应商</span>
-                <div className="flex gap-2">
-                  {(['grsai', 'pangyu'] as const).map((key) => {
-                    const cfg = PROVIDER_CONFIG[key]
-                    const active = draft.provider === key
-                    return (
-                      <button
-                        key={key}
-                        onClick={() => switchProvider(key)}
-                        className={`flex-1 py-2 rounded-xl text-sm transition-colors ${
-                          active
-                            ? 'bg-gradient-to-r from-orange-500 to-red-500 text-white shadow-sm'
-                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                        }`}
+                <button
+                  onClick={() => setShowProviderPicker((v) => !v)}
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl border border-gray-200/70 bg-white/60 text-sm text-gray-700 hover:border-orange-300 transition-colors"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="w-2 h-2 rounded-full bg-gradient-to-r from-orange-500 to-red-500 flex-shrink-0" />
+                    <span className="font-medium truncate">{currentCfg?.label || draft.provider}</span>
+                    <span className="text-[10px] text-gray-400 truncate">{currentCfg?.baseUrl.replace('https://', '')}</span>
+                  </span>
+                  <svg className="w-4 h-4 text-gray-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="m6 9 6 6 6-6" />
+                  </svg>
+                </button>
+
+                {showProviderPicker && (
+                  <div className="mt-2 rounded-xl border border-gray-200/70 bg-white/80 overflow-hidden">
+                    {providers.map((p) => (
+                      <div
+                        key={p.key}
+                        className={`flex items-center gap-2 px-3 py-2.5 border-b border-gray-100 last:border-0 ${draft.provider === p.key ? 'bg-orange-50/60' : ''}`}
                       >
-                        <div className="font-semibold">{cfg.label}</div>
-                        <div className={`text-[10px] ${active ? 'text-orange-100' : 'text-gray-400'}`}>{cfg.baseUrl.replace('https://', '')}</div>
-                      </button>
-                    )
-                  })}
-                </div>
+                        <button
+                          onClick={() => switchProvider(p.key)}
+                          className="flex-1 text-left flex items-center gap-2 min-w-0"
+                        >
+                          <span className={`w-2 h-2 rounded-full flex-shrink-0 ${draft.provider === p.key ? 'bg-gradient-to-r from-orange-500 to-red-500' : 'bg-gray-200'}`} />
+                          <span className={`text-sm truncate ${draft.provider === p.key ? 'font-semibold text-orange-600' : 'text-gray-700'}`}>
+                            {p.label}
+                            <span className="block text-[10px] text-gray-400 font-normal truncate">{p.baseUrl.replace('https://', '')} · {p.model}</span>
+                          </span>
+                          {draft.provider === p.key && (
+                            <svg className="w-4 h-4 text-orange-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                            </svg>
+                          )}
+                        </button>
+                        <button
+                          onClick={() => {
+                            setEditing({ ...p })
+                            setIsNew(false)
+                            setShowProviderPicker(false)
+                          }}
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-orange-500 hover:bg-orange-50 transition-colors"
+                          title="编辑供应商"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                          </svg>
+                        </button>
+                        <button
+                          onClick={() => deleteProvider(p.key)}
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors"
+                          title="删除供应商"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                          </svg>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* 添加供应商 */}
+                {!editing && (
+                  <button
+                    onClick={() => {
+                      setEditing({ key: genProviderKey(), label: '', baseUrl: 'https://', model: '', isAsync: false })
+                      setIsNew(true)
+                    }}
+                    className="mt-2 w-full py-2 rounded-xl border border-dashed border-orange-300 text-orange-500 text-xs font-medium hover:bg-orange-50 transition-colors"
+                  >
+                    ＋ 添加新供应商
+                  </button>
+                )}
               </div>
 
-              <label className="block">
-                <span className="block text-xs text-gray-500 mb-1">API URL</span>
-                <input
-                  value={draft.baseUrl}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, baseUrl: e.target.value }))}
-                  onBlur={(e) => commitSettings({ ...draft, baseUrl: e.target.value })}
-                  type="text"
-                  placeholder={DEFAULT_SETTINGS.baseUrl}
-                  className={inputCls}
-                />
-              </label>
+              {/* 添加/编辑供应商表单 */}
+              {editing && (
+                <div className="rounded-xl border border-orange-200 bg-orange-50/40 p-3 space-y-2.5">
+                  <div className="text-xs font-semibold text-gray-700">{isNew ? '添加供应商' : `编辑「${editing.label}」`}</div>
+                  <div>
+                    <span className="block text-[10px] text-gray-500 mb-1">名称</span>
+                    <input
+                      value={editing.label}
+                      onChange={(e) => setEditing({ ...editing, label: e.target.value })}
+                      placeholder="例如：我的中转站"
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <span className="block text-[10px] text-gray-500 mb-1">API URL</span>
+                    <input
+                      value={editing.baseUrl}
+                      onChange={(e) => setEditing({ ...editing, baseUrl: e.target.value })}
+                      placeholder="https://example.com"
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <span className="block text-[10px] text-gray-500 mb-1">默认模型</span>
+                    <input
+                      value={editing.model}
+                      onChange={(e) => setEditing({ ...editing, model: e.target.value })}
+                      placeholder="gpt-image-2"
+                      className={inputCls}
+                    />
+                  </div>
+                  <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/70 border border-gray-100 text-xs text-gray-600">
+                    <span>异步任务模式（提交后轮询 task_id）</span>
+                    <button
+                      onClick={() => setEditing({ ...editing, isAsync: !editing.isAsync })}
+                      className={`relative inline-flex rounded-full transition-colors ${editing.isAsync ? 'bg-gradient-to-r from-orange-500 to-red-500' : 'bg-gray-300'}`}
+                      style={{ width: 40, height: 22 }}
+                    >
+                      <span
+                        className="absolute top-0.5 rounded-full bg-white shadow transition-all"
+                        style={{ left: editing.isAsync ? 20 : 2, width: 18, height: 18 }}
+                      />
+                    </button>
+                  </label>
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      onClick={() => {
+                        if (!editing.label.trim() || !editing.baseUrl.trim() || !editing.model.trim()) {
+                          showToast('请填写名称、API URL 和默认模型', 'error')
+                          return
+                        }
+                        saveProvider(editing)
+                      }}
+                      className="flex-1 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-orange-500 to-red-500 text-white shadow-sm hover:opacity-90 transition-opacity"
+                    >
+                      保存
+                    </button>
+                    <button
+                      onClick={() => { setEditing(null); setIsNew(false) }}
+                      className="flex-1 py-2 rounded-xl text-xs font-medium bg-white border border-gray-200 text-gray-500 hover:bg-gray-50 transition-colors"
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
+              )}
 
+              {/* API Key */}
               <div className="block">
-                <span className="block text-xs text-gray-500 mb-1">API Key（当前供应商）</span>
+                <span className="block text-xs text-gray-500 mb-1">API Key（{currentCfg?.label || draft.provider}）</span>
                 <div className="relative">
                   <input
                     value={draft.apiKey}
                     onChange={(e) => setDraft((prev) => ({ ...prev, apiKey: e.target.value }))}
-                    onBlur={(e) => commitSettings({ ...draft, apiKey: e.target.value })}
+                    onBlur={(e) => {
+                      const keys = { ...(draft.providerKeys || {}) }
+                      if (e.target.value) keys[draft.provider] = e.target.value
+                      commitSettings({ ...draft, apiKey: e.target.value, providerKeys: keys })
+                    }}
                     type={showApiKey ? 'text' : 'password'}
                     placeholder="sk-..."
                     className={`${inputCls} pr-10`}
@@ -261,33 +444,7 @@ export default function SettingsModal() {
                     )}
                   </button>
                 </div>
-                <div className="mt-1 text-[10px] text-gray-400">切换供应商时会自动保存并载入各供应商的 Key</div>
-              </div>
-
-              {/* 各供应商独立 Key */}
-              <div className="grid grid-cols-2 gap-2">
-                <div className="block">
-                  <span className="block text-xs text-gray-500 mb-1">GRSAI Key</span>
-                  <input
-                    value={draft.grsaiApiKey}
-                    onChange={(e) => setDraft((prev) => ({ ...prev, grsaiApiKey: e.target.value }))}
-                    onBlur={(e) => commitSettings({ ...draft, grsaiApiKey: e.target.value })}
-                    type={showApiKey ? 'text' : 'password'}
-                    placeholder="sk-..."
-                    className={inputCls}
-                  />
-                </div>
-                <div className="block">
-                  <span className="block text-xs text-gray-500 mb-1">PangYu Key</span>
-                  <input
-                    value={draft.pangyuApiKey}
-                    onChange={(e) => setDraft((prev) => ({ ...prev, pangyuApiKey: e.target.value }))}
-                    onBlur={(e) => commitSettings({ ...draft, pangyuApiKey: e.target.value })}
-                    type={showApiKey ? 'text' : 'password'}
-                    placeholder="sk-..."
-                    className={inputCls}
-                  />
-                </div>
+                <div className="mt-1 text-[10px] text-gray-400">每个供应商的 Key 独立保存，切换时自动载入</div>
               </div>
 
               {/* 模型管理 */}
@@ -364,7 +521,7 @@ export default function SettingsModal() {
                 <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
-                账户余额（{PROVIDER_CONFIG[settings.provider].label}）
+                账户余额（{getProviderConfig({ provider: settings.provider, customProviders: settings.customProviders })?.label || settings.provider}）
               </h4>
               <div className="rounded-xl bg-gray-50 border border-gray-100 p-3">
                 {balanceLoading ? (
@@ -472,9 +629,9 @@ export default function SettingsModal() {
               className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-gray-50 border border-gray-100 text-sm text-gray-600 transition-colors hover:bg-gray-100"
             >
               <span>深色模式</span>
-              <span className={`relative inline-flex w-10 h-5.5 rounded-full transition-colors ${darkMode ? 'bg-gradient-to-r from-orange-500 to-red-500' : 'bg-gray-300'}`} style={{ height: 22 }}>
+              <span className={`relative inline-flex rounded-full transition-colors ${darkMode ? 'bg-gradient-to-r from-orange-500 to-red-500' : 'bg-gray-300'}`} style={{ width: 40, height: 22 }}>
                 <span
-                  className="absolute top-0.5 w-4.5 h-4.5 rounded-full bg-white shadow transition-all"
+                  className="absolute top-0.5 rounded-full bg-white shadow transition-all"
                   style={{ left: darkMode ? 20 : 2, width: 18, height: 18 }}
                 />
               </span>

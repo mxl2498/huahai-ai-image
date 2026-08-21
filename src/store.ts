@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { AppSettings, TaskParams, InputImage, TaskRecord, PhotoLibraryImage, Provider, Folder } from './types'
-import { DEFAULT_SETTINGS, DEFAULT_PARAMS, PROVIDER_CONFIG } from './types'
+import type { AppSettings, TaskParams, InputImage, TaskRecord, PhotoLibraryImage, Folder } from './types'
+import { DEFAULT_SETTINGS, DEFAULT_PARAMS, getProviderConfig } from './types'
 import { submitGeneration, submitGenerationSync, queryTask, batchQueryTasks, uploadImage, fetchImageAsDataUrl, compressImage } from './lib/api'
 import { hapticImpact, hapticNotification } from './lib/native'
 import { notifyTaskComplete } from './lib/native'
@@ -521,24 +521,20 @@ export const useStore = create<AppState>()(
           const next = { ...st.settings, ...s }
           // 切换供应商时自动更新 baseUrl 和 model，并独立保存/恢复 API Key
           if (s.provider && s.provider !== st.settings.provider) {
-            const cfg = PROVIDER_CONFIG[s.provider]
+            const cfg = getProviderConfig({ provider: s.provider, customProviders: next.customProviders })
 
-            // 把当前 apiKey 存到旧供应商的专用字段
-            if (st.settings.provider === 'grsai') {
-              next.grsaiApiKey = st.settings.apiKey
-            } else if (st.settings.provider === 'pangyu') {
-              next.pangyuApiKey = st.settings.apiKey
+            // 把当前 apiKey 存回旧供应商
+            const keys = { ...(st.settings.providerKeys || {}) }
+            if (st.settings.apiKey) keys[st.settings.provider] = st.settings.apiKey
+            next.providerKeys = keys
+
+            // 恢复新供应商上次保存的 Key（没有则清空，避免混用）
+            next.apiKey = keys[s.provider] || ''
+
+            if (cfg) {
+              next.baseUrl = cfg.baseUrl
+              next.model = cfg.model
             }
-
-            // 恢复新供应商上次保存的 Key（如果没有则清空，避免混用）
-            if (s.provider === 'grsai') {
-              next.apiKey = st.settings.grsaiApiKey || ''
-            } else if (s.provider === 'pangyu') {
-              next.apiKey = st.settings.pangyuApiKey || ''
-            }
-
-            next.baseUrl = cfg.baseUrl
-            next.model = cfg.model
           }
           return { settings: next }
         }),
@@ -676,19 +672,28 @@ export const useStore = create<AppState>()(
         const merged = { ...current, ...persisted }
         // 兼容旧版没有的字段
         if (!merged.settings.provider) merged.settings.provider = 'grsai'
-        if (!merged.settings.grsaiApiKey) merged.settings.grsaiApiKey = ''
-        if (!merged.settings.pangyuApiKey) merged.settings.pangyuApiKey = ''
-        if (!merged.settings.updateRepo) merged.settings.updateRepo = ''
+        if (!merged.settings.providerKeys) merged.settings.providerKeys = {}
+        if (!merged.settings.customProviders) merged.settings.customProviders = []
+        if (!merged.settings.updateRepo) merged.settings.updateRepo = 'mxl2498/huahai-ai-image'
         // 从原版（apimart/dmfox）迁移过来的旧存储
         if (merged.settings.provider === 'apimart') merged.settings.provider = 'grsai'
         if (merged.settings.provider === 'dmfox') merged.settings.provider = 'pangyu'
         if (merged.settings.apimartApiKey != null) {
-          merged.settings.grsaiApiKey = merged.settings.apimartApiKey
+          merged.settings.providerKeys['grsai'] = merged.settings.apimartApiKey
           delete merged.settings.apimartApiKey
         }
         if (merged.settings.dmfoxApiKey != null) {
-          merged.settings.pangyuApiKey = merged.settings.dmfoxApiKey
+          merged.settings.providerKeys['pangyu'] = merged.settings.dmfoxApiKey
           delete merged.settings.dmfoxApiKey
+        }
+        // 从中间版本（grsaiApiKey/pangyuApiKey）迁移
+        if (merged.settings.grsaiApiKey != null) {
+          merged.settings.providerKeys['grsai'] = merged.settings.grsaiApiKey
+          delete merged.settings.grsaiApiKey
+        }
+        if (merged.settings.pangyuApiKey != null) {
+          merged.settings.providerKeys['pangyu'] = merged.settings.pangyuApiKey
+          delete merged.settings.pangyuApiKey
         }
         return merged
       },
@@ -817,9 +822,9 @@ export async function submitTask() {
     return
   }
 
-  const cfg = PROVIDER_CONFIG[settings.provider]
+  const cfg = getProviderConfig({ provider: settings.provider, customProviders: settings.customProviders })
 
-  // DM-Fox: 同步模式，直接调用并立即获取结果
+  // 同步模式：直接调用并立即获取结果
   if (cfg && !cfg.isAsync) {
     const taskId = genId()
     const createdAt = Date.now()
@@ -1105,10 +1110,10 @@ export async function retryTask(taskId: string) {
     elapsed: null,
   })
 
-  const cfg = PROVIDER_CONFIG[settings.provider]
+  const cfg = getProviderConfig({ provider: settings.provider, customProviders: settings.customProviders })
 
   if (cfg && !cfg.isAsync) {
-    // DM-Fox 同步模式（网络错误重试 3 次）
+    // 同步模式（网络错误重试 3 次）
     try {
       const { inputImages, maskImage } = useStore.getState()
       let inputDataUrls: string[] | undefined
@@ -1312,7 +1317,8 @@ export function resumeInProgressTasks(fromBackground = false) {
 
   // 判断供应商是否为异步模式（未知供应商按异步处理）
   const isAsyncProvider = (p?: string) => {
-    const cfg = p ? (PROVIDER_CONFIG as Record<string, { isAsync?: boolean }>)[p] : undefined
+    const st = useStore.getState()
+    const cfg = p ? getProviderConfig({ provider: p, customProviders: st.settings.customProviders }) : undefined
     return cfg ? cfg.isAsync : true
   }
 

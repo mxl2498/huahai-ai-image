@@ -1,7 +1,6 @@
 import { useRef, useEffect, useState } from 'react'
 import { useStore, submitTask, addImageFromFile } from '../store'
 import { isNative } from '../lib/platform'
-import { PROVIDER_CONFIG } from '../types'
 import ParamPanel from './ParamPanel'
 
 export default function CreatePanel() {

@@ -1,6 +1,6 @@
 import { useRef, useEffect, useCallback, useState } from 'react'
 import { useStore, submitTask, addImageFromFile } from '../store'
-import { DEFAULT_PARAMS, PROVIDER_CONFIG } from '../types'
+import { DEFAULT_PARAMS, getProviderConfig } from '../types'
 import { isNative } from '../lib/platform'
 import Select from './Select'
 
@@ -121,7 +121,10 @@ export default function ParamPanel() {
   const setShowMaskEditor = useStore((s) => s.setShowMaskEditor)
 
   // 基于配置判断同步/异步模式（不再依赖具体供应商名）
-  const isSync = PROVIDER_CONFIG[settings.provider] ? !PROVIDER_CONFIG[settings.provider].isAsync : false
+  const isSync = (() => {
+    const cfg = getProviderConfig({ provider: settings.provider, customProviders: settings.customProviders })
+    return cfg ? !cfg.isAsync : false
+  })()
 
   const [outputCompressionInput, setOutputCompressionInput] = useState(
     params.output_compression == null ? '' : String(params.output_compression),

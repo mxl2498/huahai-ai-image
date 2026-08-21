@@ -1,9 +1,10 @@
 import { useStore } from '../store'
+import { getProviderConfig } from '../types'
 
 export default function Header() {
   const setShowSettings = useStore((s) => s.setShowSettings)
   const settings = useStore((s) => s.settings)
-  const provider = settings.provider
+  const cfg = getProviderConfig({ provider: settings.provider, customProviders: settings.customProviders })
 
   return (
     <header
@@ -18,7 +19,7 @@ export default function Header() {
               花海<span className="bg-gradient-to-r from-orange-500 to-red-500 bg-clip-text text-transparent">Ai生图</span>
             </div>
             <div className="text-[10px] text-gray-400 dark:text-gray-500 truncate max-w-[140px]">
-              {settings.apiKey ? (provider === 'grsai' ? 'GRSAI' : 'PangYu') + ' · ' + (settings.model || '未选模型') : '未配置 API Key'}
+              {settings.apiKey ? (cfg?.label || settings.provider) + ' · ' + (settings.model || '未选模型') : '未配置 API Key'}
             </div>
           </div>
         </div>

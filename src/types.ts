@@ -1,30 +1,57 @@
 // ===== 供应商 =====
-export type Provider = 'grsai' | 'pangyu'
 
-export const PROVIDER_CONFIG: Record<Provider, { label: string; baseUrl: string; model: string; isAsync: boolean }> = {
-  grsai: {
+export interface ProviderConfig {
+  /** 唯一标识（用户自定义时自动生成） */
+  key: string
+  label: string
+  baseUrl: string
+  model: string
+  isAsync: boolean
+}
+
+/** 默认供应商（可删除，但恢复出厂即还原） */
+export const DEFAULT_PROVIDERS: ProviderConfig[] = [
+  {
+    key: 'grsai',
     label: 'GRSAI',
     baseUrl: 'https://grsaiapi.com',
     model: 'gpt-image-2',
     isAsync: false,
   },
-  pangyu: {
+  {
+    key: 'pangyu',
     label: 'PangYu',
     baseUrl: 'https://api.pangyu.asia',
     model: '1元包天GPT',
     isAsync: false,
   },
+]
+
+/**
+ * 获取当前供应商的完整配置（默认项 + 用户自定义项合并）
+ */
+export function getProviderConfig(settings: { provider: string; customProviders?: ProviderConfig[] }): ProviderConfig | undefined {
+  const all = [...DEFAULT_PROVIDERS, ...(settings.customProviders || [])]
+  return all.find((p) => p.key === settings.provider)
+}
+
+/** 获取全部供应商列表（自定义项覆盖同名默认项） */
+export function getAllProviders(customProviders?: ProviderConfig[]): ProviderConfig[] {
+  const customs = customProviders || []
+  const overridden = new Set(customs.map((c) => c.key))
+  return [...DEFAULT_PROVIDERS.filter((d) => !overridden.has(d.key)), ...customs]
 }
 
 // ===== 设置 =====
 export interface AppSettings {
-  provider: Provider
+  /** 当前供应商 key */
+  provider: string
   baseUrl: string
   apiKey: string
-  /** GRSAI 专用 API Key（切换供应商时独立保存） */
-  grsaiApiKey: string
-  /** PangYu 专用 API Key（切换供应商时独立保存） */
-  pangyuApiKey: string
+  /** 各供应商独立保存的 API Key（key → provider key） */
+  providerKeys: Record<string, string>
+  /** 用户自定义/修改过的供应商 */
+  customProviders: ProviderConfig[]
   model: string
   timeout: number
   /** 自更新检查的 GitHub 仓库（owner/repo，留空则跳过检查） */
@@ -35,8 +62,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   provider: 'grsai',
   baseUrl: 'https://grsaiapi.com',
   apiKey: '',
-  grsaiApiKey: '',
-  pangyuApiKey: '',
+  providerKeys: {},
+  customProviders: [],
   model: 'gpt-image-2',
   timeout: 300,
   updateRepo: 'mxl2498/huahai-ai-image',
@@ -108,7 +135,7 @@ export interface TaskRecord {
   finishedAt: number | null
   elapsed: number | null
   /** 生成时使用的供应商 */
-  provider?: Provider
+  provider?: string
   /** 多张参考图合成的拼图预览（DM-Fox 图生图） */
   compositeInputUrl?: string
   /** DM-Fox 等同步 API 返回的优化后提示词 */
