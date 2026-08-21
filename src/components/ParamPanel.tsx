@@ -74,21 +74,18 @@ function SizeInput({
   }
 
   return (
-    <select
+    <Select
       value={PRESET_RATIOS.includes(value) ? value : 'auto'}
-      onChange={(e) => {
-        if (e.target.value === '__custom__') setMode('custom')
-        else onChange(e.target.value)
+      onChange={(v) => {
+        if (v === '__custom__') setMode('custom')
+        else onChange(v as string)
       }}
+      options={[
+        ...PRESET_RATIOS.map((r) => ({ label: r === 'auto' ? '自动' : r, value: r })),
+        { label: '自定义像素', value: '__custom__' },
+      ]}
       className={baseClass}
-    >
-      {PRESET_RATIOS.map((r) => (
-        <option key={r} value={r}>
-          {r === 'auto' ? '自动' : r}
-        </option>
-      ))}
-      <option value="__custom__">自定义像素</option>
-    </select>
+    />
   )
 }
 
@@ -103,7 +100,7 @@ function ParamRow({ label, children }: { label: string; children: React.ReactNod
 }
 
 /** 遮罩图帮助弹窗 */
-export default function ParamPanel() {
+export default function ParamPanel({ compact = false }: { compact?: boolean }) {
   const settings = useStore((s) => s.settings)
   const inputImages = useStore((s) => s.inputImages)
   const removeInputImage = useStore((s) => s.removeInputImage)
@@ -235,7 +232,7 @@ export default function ParamPanel() {
   return (
     <div className="flex flex-col gap-5">
       {/* 同步模式提示 */}
-      {isSync && !inputImages.length && (
+      {!compact && isSync && !inputImages.length && (
         <section>
           <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-700 leading-relaxed">
             <strong>同步模式</strong> — 提交后直接返回图片，无需轮询等待。
@@ -244,6 +241,9 @@ export default function ParamPanel() {
         </section>
       )}
 
+      {/* 参考图 + 遮罩（compact 模式隐藏，主面板已有入口） */}
+      {!compact && (
+        <>
       {/* 参考图（两个供应商均支持） */}
       <section>
         <div className="flex items-center justify-between mb-2">
@@ -409,9 +409,11 @@ export default function ParamPanel() {
         )}
         <input ref={maskFileInputRef} type="file" accept="image/*" className="hidden" onChange={handleMaskUpload} />
       </section>
+        </>
+      )}
 
       {/* 分隔线 */}
-      <div className="border-t border-gray-100" />
+      {!compact && <div className="border-t border-gray-100" />}
 
       {/* 生成参数 */}
       <section className="space-y-3">

@@ -695,6 +695,8 @@ export const useStore = create<AppState>()(
           merged.settings.providerKeys['pangyu'] = merged.settings.pangyuApiKey
           delete merged.settings.pangyuApiKey
         }
+        // 模型名统一为 gpt-image-2（旧版本可能保存过其他模型名）
+        if (merged.settings.model === '1元包天GPT') merged.settings.model = 'gpt-image-2'
         return merged
       },
     },

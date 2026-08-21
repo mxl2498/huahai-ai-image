@@ -297,13 +297,21 @@ export default function CreatePanel() {
 
       {/* 参数面板弹层 */}
       {showParams && (
-        <div className="fixed inset-0 z-40" onClick={() => setShowParams(false)}>
-          <div className="absolute inset-0 bg-black/20 backdrop-blur-sm animate-overlay-in" />
-          <div
-            className="absolute left-1/2 -translate-x-1/2 mt-2 w-[calc(100%-2rem)] max-w-lg bg-white dark:bg-gray-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-gray-800 p-5 max-h-[72vh] overflow-y-auto animate-modal-in"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <ParamPanel />
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="absolute inset-0 bg-black/20 backdrop-blur-sm animate-overlay-in" onClick={() => setShowParams(false)} />
+          <div className="relative z-10 w-full max-w-lg sm:rounded-3xl rounded-t-3xl bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 shadow-2xl p-5 max-h-[82vh] overflow-y-auto animate-bottom-sheet-in sm:animate-modal-in" style={{ paddingBottom: 'calc(1.25rem + var(--safe-bottom))' }}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-100">生成参数</h3>
+              <button
+                onClick={() => setShowParams(false)}
+                className="p-1 rounded-full text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <ParamPanel compact />
           </div>
         </div>
       )}

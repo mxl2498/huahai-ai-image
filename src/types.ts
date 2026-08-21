@@ -22,7 +22,7 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
     key: 'pangyu',
     label: 'PangYu',
     baseUrl: 'https://api.pangyu.asia',
-    model: '1元包天GPT',
+    model: 'gpt-image-2',
     isAsync: false,
   },
 ]
