@@ -1,11 +1,11 @@
 import { useEffect, useState, useCallback } from 'react'
-import { normalizeBaseUrl, queryBalance, fetchModels } from '../lib/api'
+import { normalizeBaseUrl, fetchModels } from '../lib/api'
 import { useStore, clearAllData } from '../store'
 import { DEFAULT_SETTINGS, DEFAULT_PROVIDERS, getAllProviders, getProviderConfig, type AppSettings, type ProviderConfig } from '../types'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { isNative } from '../lib/platform'
-import { checkForUpdate, APP_VERSION } from '../lib/version'
+import { APP_VERSION } from '../lib/version'
 
 function genProviderKey(): string {
   return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
@@ -26,11 +26,6 @@ export default function SettingsModal() {
   const [timeoutInput, setTimeoutInput] = useState(String(settings.timeout))
   const [showApiKey, setShowApiKey] = useState(false)
 
-  // 余额查询
-  const [balance, setBalance] = useState<{ remain: string; used: string; unlimited: boolean } | null>(null)
-  const [balanceLoading, setBalanceLoading] = useState(false)
-  const [balanceError, setBalanceError] = useState<string | null>(null)
-
   // 模型列表
   const [models, setModels] = useState<{ id: string; label: string }[]>([])
   const [modelsLoading, setModelsLoading] = useState(false)
@@ -46,37 +41,10 @@ export default function SettingsModal() {
     if (showSettings) {
       setDraft(settings)
       setTimeoutInput(String(settings.timeout))
-      if (settings.apiKey) {
-        loadBalance()
-      } else {
-        setBalance(null)
-        setBalanceError(null)
-      }
       setEditing(null)
       setIsNew(false)
     }
   }, [showSettings, settings])
-
-  const loadBalance = async () => {
-    setBalanceLoading(true)
-    setBalanceError(null)
-    try {
-      const data = await queryBalance(useStore.getState().settings)
-      if (data.success) {
-        setBalance({
-          remain: data.unlimited_quota ? '无限' : String(data.remain_balance ?? '?'),
-          used: String(data.used_balance ?? '?'),
-          unlimited: !!data.unlimited_quota,
-        })
-      } else {
-        setBalanceError(data.message || '查询失败')
-      }
-    } catch (err) {
-      setBalanceError(err instanceof Error ? err.message : '查询失败')
-    } finally {
-      setBalanceLoading(false)
-    }
-  }
 
   const loadModelList = async () => {
     const cur = useStore.getState().settings
@@ -90,9 +58,18 @@ export default function SettingsModal() {
     try {
       const result = await fetchModels(cur)
       setModels(result.models)
-      showToast(`获取到 ${result.models.length} 个模型`, 'success')
+      showToast(`获取到 ${result.models.length} 个可用模型`, 'success')
     } catch (err) {
-      setModelsError(err instanceof Error ? err.message : '获取失败')
+      // 该平台未开放模型列表接口
+      const cfg = getProviderConfig({ provider: cur.provider, customProviders: cur.customProviders })
+      if (cfg?.apiStyle === 'grsai') {
+        setModels([])
+        setModelsError(null)
+        showToast('GRSAI 未开放模型列表接口，默认 gpt-image-2，其他模型请手动输入', 'info')
+      } else {
+        setModels([])
+        setModelsError(err instanceof Error ? err.message : '获取失败')
+      }
     } finally {
       setModelsLoading(false)
     }
@@ -456,7 +433,7 @@ export default function SettingsModal() {
                     onChange={(e) => setDraft((prev) => ({ ...prev, model: e.target.value }))}
                     onBlur={(e) => commitSettings({ ...draft, model: e.target.value })}
                     type="text"
-                    placeholder={DEFAULT_SETTINGS.model}
+                    placeholder="拉取模型或手动输入"
                     className={inputCls}
                   />
                   <button
@@ -492,7 +469,15 @@ export default function SettingsModal() {
                         ))}
                       </div>
                     ) : (
-                      <div className="text-xs text-gray-400 py-1">点击"拉取模型"从服务器获取可用模型，也可直接手动输入</div>
+                      <div className="text-xs text-gray-400 py-1">
+                        {(() => {
+                          const cfg = getProviderConfig({ provider: draft.provider, customProviders: draft.customProviders })
+                          if (cfg?.apiStyle === 'grsai') {
+                            return 'GRSAI 未开放模型列表接口：默认使用 gpt-image-2，如需其他模型请手动输入'
+                          }
+                          return '点击"拉取模型"获取可用模型（New API 类站点显示的是分组名，直接选用即可），也可手动输入'
+                        })()}
+                      </div>
                     )}
                   </div>
                 )}
@@ -512,108 +497,6 @@ export default function SettingsModal() {
                 <div className="mt-1 text-[10px] text-gray-400">建议 ≥ 180 秒（high + 4K 可能耗时 130s+）</div>
               </label>
             </div>
-          </section>
-
-          {/* 余额信息 */}
-          {settings.apiKey && (
-            <section>
-              <h4 className="mb-3 text-sm font-medium text-gray-800 flex items-center gap-1.5">
-                <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                账户余额（{getProviderConfig({ provider: settings.provider, customProviders: settings.customProviders })?.label || settings.provider}）
-              </h4>
-              <div className="rounded-xl bg-gray-50 border border-gray-100 p-3">
-                {balanceLoading ? (
-                  <div className="flex items-center gap-2 text-sm text-gray-400">
-                    <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                    </svg>
-                    查询中...
-                  </div>
-                ) : balanceError ? (
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-red-500">{balanceError}</span>
-                    <button
-                      onClick={loadBalance}
-                      className="text-xs text-orange-500 hover:text-orange-600 transition-colors"
-                    >
-                      重试
-                    </button>
-                  </div>
-                ) : balance ? (
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between items-center text-sm">
-                      <span className="text-gray-500">剩余</span>
-                      <span className={`font-semibold font-mono ${balance.unlimited ? 'text-green-500' : 'text-gray-800'}`}>
-                        {balance.unlimited ? '∞ 无限额度' : balance.remain}
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center text-sm">
-                      <span className="text-gray-500">已使用</span>
-                      <span className="font-mono text-gray-600">{balance.used}</span>
-                    </div>
-                    <button
-                      onClick={loadBalance}
-                      className="mt-1 text-[11px] text-gray-400 hover:text-orange-500 transition-colors flex items-center gap-1"
-                    >
-                      <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                      </svg>
-                      刷新
-                    </button>
-                  </div>
-                ) : (
-                  <div className="text-sm text-gray-400">无法获取余额信息</div>
-                )}
-              </div>
-            </section>
-          )}
-
-          {/* 更新设置 */}
-          <section>
-            <h4 className="mb-4 text-sm font-medium text-gray-800 flex items-center gap-1.5">
-              <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-              </svg>
-              自动更新
-            </h4>
-            <label className="block">
-              <span className="block text-xs text-gray-500 mb-1">GitHub 仓库（owner/repo，留空关闭）</span>
-              <input
-                value={draft.updateRepo}
-                onChange={(e) => setDraft((prev) => ({ ...prev, updateRepo: e.target.value }))}
-                onBlur={(e) => commitSettings({ ...draft, updateRepo: e.target.value })}
-                type="text"
-                placeholder="例如：yourname/huahai-ai-image"
-                className={inputCls}
-              />
-              <div className="mt-1 text-[10px] text-gray-400">应用启动时检查该仓库的最新 Release，下载 APK 并提示安装</div>
-            </label>
-            <button
-              onClick={async () => {
-                if (!settings.updateRepo || !settings.updateRepo.includes('/')) {
-                  showToast('请先填写 GitHub 仓库地址', 'error')
-                  return
-                }
-                showToast('正在检查更新...', 'info')
-                try {
-                  const result = await checkForUpdate(settings.updateRepo)
-                  if (result.hasUpdate) {
-                    showToast(`发现新版本 v${result.latestVersion}，请返回首页更新`, 'success')
-                  } else {
-                    showToast('已是最新版本', 'success')
-                  }
-                } catch (err) {
-                  console.warn('[checkUpdate]', err)
-                  showToast(`检查失败: ${err instanceof Error ? err.message : '网络错误'}`, 'error')
-                }
-              }}
-              className="mt-2 w-full py-2 rounded-xl text-sm font-medium bg-orange-50 text-orange-600 hover:bg-orange-100 transition-colors"
-            >
-              立即检查更新
-            </button>
           </section>
 
           {/* 外观 */}
@@ -690,8 +573,21 @@ export default function SettingsModal() {
             </h4>
             <div className="flex items-center justify-between text-sm">
               <span className="text-gray-500">花海Ai生图 v{APP_VERSION}</span>
-              <span className="text-[11px] text-gray-400">花海Ai生图 · MIT 开源</span>
+              <span className="text-[11px] text-gray-400">MIT 开源</span>
             </div>
+            {/* 仓库链接（页面最底部） */}
+            <a
+              href="https://github.com/mxl2498/huahai-ai-image"
+              target="_blank"
+              rel="noreferrer"
+              className="mt-3 flex items-center gap-1.5 text-[11px] text-gray-400 hover:text-orange-500 transition-colors"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
+              github.com/mxl2498/huahai-ai-image
+            </a>
           </section>
         </div>
       </div>

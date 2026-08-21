@@ -4,22 +4,23 @@ import { isNative } from '../lib/platform'
 import { Installer } from '../lib/native'
 import { useStore } from '../store'
 
+/** 自动更新仓库（写死，不在设置中显示） */
+const UPDATE_REPO = 'mxl2498/huahai-ai-image'
+
 export default function UpdateBanner() {
   const [info, setInfo] = useState<UpdateInfo | null>(null)
   const [dismissed, setDismissed] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const showToast = useStore((s) => s.showToast)
-  const updateRepo = useStore((s) => s.settings.updateRepo)
 
   useEffect(() => {
     if (!isNative()) return
-    if (!updateRepo || !updateRepo.includes('/')) return
-    checkForUpdate(updateRepo).then((result) => {
+    checkForUpdate(UPDATE_REPO).then((result) => {
       if (result?.hasUpdate) setInfo(result)
     }).catch((err) => {
       console.warn('[UpdateBanner] check failed:', err)
     })
-  }, [updateRepo])
+  }, [])
 
   const handleDownload = async () => {
     if (!info) return

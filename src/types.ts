@@ -7,22 +7,33 @@ export interface ProviderConfig {
   baseUrl: string
   model: string
   isAsync: boolean
+  /**
+   * 调用方式：
+   * - openai（默认）：统一 OpenAI 兼容生图 /v1/images/generations + /v1/images/edits
+   * - grsai：GRSAI 专属接口 /v1/api/generate（参数 model/prompt/images/aspectRatio/replyType）
+   */
+  apiStyle?: 'openai' | 'grsai'
+  /** 站点文档支持的模型清单（无 /v1/models 接口时作为内置列表兜底） */
+  builtinModels?: string[]
 }
 
-/** 默认供应商（可删除，但恢复出厂即还原） */
+/** 默认供应商（可删除，但恢复出厂即还原）。model 留空：不预设默认模型，由用户拉取或手动输入 */
 export const DEFAULT_PROVIDERS: ProviderConfig[] = [
   {
     key: 'grsai',
     label: 'GRSAI',
     baseUrl: 'https://grsaiapi.com',
+    // GRSAI 未开放模型列表接口：默认 gpt-image-2，其他模型由用户手动输入
     model: 'gpt-image-2',
     isAsync: false,
+    apiStyle: 'grsai',
   },
   {
     key: 'pangyu',
     label: 'PangYu',
     baseUrl: 'https://api.pangyu.asia',
-    model: 'gpt-image-2',
+    // New API 类站点：/v1/models 返回的是分组名（group），调用时使用分组名
+    model: '',
     isAsync: false,
   },
 ]
@@ -64,7 +75,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: '',
   providerKeys: {},
   customProviders: [],
-  model: 'gpt-image-2',
+  model: '',
   timeout: 300,
   updateRepo: 'mxl2498/huahai-ai-image',
 }

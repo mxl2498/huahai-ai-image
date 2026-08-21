@@ -114,17 +114,19 @@ export default function App() {
           </div>
         </div>
       )}
+      {/* 作品区（上方） */}
       <main
-        className="px-4 sm:px-6 pb-24 max-w-3xl mx-auto"
-        style={{ paddingBottom: 'calc(6rem + var(--safe-bottom))' }}
+        className="px-4 sm:px-6 max-w-3xl mx-auto"
+        style={{ paddingBottom: 'calc(12rem + var(--safe-bottom))' }}
         onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
       >
-        <div className="mt-4">
-          <CreatePanel />
-        </div>
         <WorkspaceBar />
         <TaskGrid />
       </main>
+
+      {/* 输入栏（底部固定） */}
+      <CreatePanel />
+
       <DetailModal />
       <Lightbox />
       <SettingsModal />

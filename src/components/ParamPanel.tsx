@@ -123,9 +123,6 @@ export default function ParamPanel({ compact = false }: { compact?: boolean }) {
     return cfg ? !cfg.isAsync : false
   })()
 
-  const [outputCompressionInput, setOutputCompressionInput] = useState(
-    params.output_compression == null ? '' : String(params.output_compression),
-  )
   const [nInput, setNInput] = useState(String(params.n))
   const fileInputRef = useRef<HTMLInputElement>(null)
   const maskFileInputRef = useRef<HTMLInputElement>(null)
@@ -133,27 +130,8 @@ export default function ParamPanel({ compact = false }: { compact?: boolean }) {
   const atImageLimit = inputImages.length >= 16
 
   useEffect(() => {
-    setOutputCompressionInput(params.output_compression == null ? '' : String(params.output_compression))
-  }, [params.output_compression])
-
-  useEffect(() => {
     setNInput(String(params.n))
   }, [params.n])
-
-  const commitOutputCompression = useCallback(() => {
-    if (outputCompressionInput.trim() === '') {
-      setOutputCompressionInput('')
-      setParams({ output_compression: null })
-      return
-    }
-    const nextValue = Number(outputCompressionInput)
-    if (Number.isNaN(nextValue)) {
-      setOutputCompressionInput(params.output_compression == null ? '' : String(params.output_compression))
-      return
-    }
-    setOutputCompressionInput(String(nextValue))
-    setParams({ output_compression: nextValue })
-  }, [outputCompressionInput, params.output_compression, setParams])
 
   const commitN = useCallback(() => {
     const nextValue = Number(nInput)
@@ -458,36 +436,6 @@ export default function ParamPanel({ compact = false }: { compact?: boolean }) {
               { label: 'PNG', value: 'png' },
               { label: 'JPEG', value: 'jpeg' },
               { label: 'WebP', value: 'webp' },
-            ]}
-            className={selectClass}
-          />
-        </ParamRow>
-
-        <ParamRow label="压缩">
-          <input
-            value={outputCompressionInput}
-            onChange={(e) => setOutputCompressionInput(e.target.value)}
-            onBlur={commitOutputCompression}
-            disabled={params.output_format === 'png'}
-            type="number"
-            min={0}
-            max={100}
-            placeholder="0-100"
-            className={`w-full px-3 py-1.5 rounded-xl border border-gray-200/60 focus:outline-none text-xs transition-all duration-200 shadow-sm ${
-              params.output_format === 'png'
-                ? 'bg-gray-100/50 opacity-50 cursor-not-allowed'
-                : 'bg-white/50'
-            }`}
-          />
-        </ParamRow>
-
-        <ParamRow label="审核">
-          <Select
-            value={params.moderation}
-            onChange={(val) => setParams({ moderation: val as any })}
-            options={[
-              { label: 'auto (默认)', value: 'auto' },
-              { label: 'low (宽松)', value: 'low' },
             ]}
             className={selectClass}
           />

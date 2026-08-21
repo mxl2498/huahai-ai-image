@@ -1,5 +1,5 @@
 import type { AppSettings, ImageGenerationResponse, TaskQueryResponse, TaskParams, UploadImageResponse } from '../types'
-import { RESOLUTION_MAP } from '../types'
+import { RESOLUTION_MAP, getProviderConfig } from '../types'
 import { ratioToPixels } from './size'
 
 export function normalizeBaseUrl(url: string): string {
@@ -399,10 +399,12 @@ async function fetchWithRetryNoTimeout(url: string, init: RequestInit): Promise<
 }
 
 /**
- * 同步图像生成（适用于 DM-Fox 等 OpenAI 兼容供应商，直接返回图片）
+ * 同步图像生成（统一入口）
  *
- * - 文生图：POST /v1/images/generations（JSON body）
- * - 图生图：POST /v1/images/edits（multipart/form-data，首张参考图 + 可选遮罩）
+ * - apiStyle=grsai：走 GRSAI 专属接口 POST /v1/api/generate
+ * - apiStyle=openai（默认）：OpenAI 兼容
+ *   - 文生图：POST /v1/images/generations（JSON body）
+ *   - 图生图：POST /v1/images/edits（multipart/form-data，首张参考图 + 可选遮罩）
  */
 export async function submitGenerationSync(
   settings: AppSettings,
@@ -413,6 +415,12 @@ export async function submitGenerationSync(
   /** 遮罩图 data URL（仅 edits 模式有效） */
   maskDataUrl?: string,
 ): Promise<import('../types').SyncGenerationResult> {
+  // GRSAI 专属接口
+  const cfg = getProviderConfig({ provider: settings.provider, customProviders: settings.customProviders })
+  if (cfg?.apiStyle === 'grsai') {
+    return generateGrsai(settings, prompt, params, inputImageDataUrls)
+  }
+
   const mimeMap: Record<string, string> = {
     png: 'image/png',
     jpeg: 'image/jpeg',
@@ -599,4 +607,117 @@ export async function fetchModels(settings: AppSettings): Promise<ModelsResult> 
     throw new Error('未获取到模型列表（接口返回格式不兼容）')
   }
   return { models, raw }
+}
+
+// ===== GRSAI 专属接口 =====
+
+interface GrsaiResult {
+  id?: string
+  status?: string
+  results?: Array<{ url?: string }>
+  progress?: number
+  error?: string
+}
+
+/**
+ * GRSAI 图片生成：POST /v1/api/generate
+ * 参数：model / prompt / images[]（base64 或 url）/ aspectRatio（比例或像素值）/ replyType（json|stream|async）
+ * replyType=json 同步返回最终结果；若返回 running 则轮询 /v1/api/result?id= 查询
+ */
+export async function generateGrsai(
+  settings: AppSettings,
+  prompt: string,
+  params: TaskParams,
+  inputImageDataUrls?: string[],
+): Promise<import('../types').SyncGenerationResult> {
+  const base = normalizeBaseUrl(settings.baseUrl)
+
+  // aspectRatio：优先用用户选择的像素/比例；auto 时按分辨率映射 1:1 像素值
+  let aspectRatio = params.size !== 'auto' ? params.size : ''
+  if (!aspectRatio) {
+    const tier = (params.resolution as '1k' | '2k' | '4k') || '1k'
+    aspectRatio = RESOLUTION_MAP['1:1']?.[tier] || 'auto'
+  }
+
+  const body: Record<string, unknown> = {
+    model: settings.model,
+    prompt: prompt.trim(),
+    images: inputImageDataUrls || [],
+    aspectRatio,
+    replyType: 'json',
+  }
+
+  console.log('[generateGrsai]', { url: `${base}/v1/api/generate`, model: settings.model, aspectRatio, images: (inputImageDataUrls || []).length })
+
+  const res = await fetch(`${base}/v1/api/generate`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${settings.apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  })
+
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`
+    try {
+      const j = await res.json()
+      msg = j?.error?.message || j?.error || JSON.stringify(j).slice(0, 200)
+    } catch { /* ignore */ }
+    throw new Error(msg)
+  }
+
+  let j: GrsaiResult
+  try {
+    j = (await res.json()) as GrsaiResult
+  } catch {
+    throw new Error('接口返回无法解析')
+  }
+
+  // 异步（running）：轮询查询接口
+  if (j.status === 'running' && j.id) {
+    const deadline = Date.now() + (settings.timeout || 300) * 1000
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 3000))
+      const q = await fetch(`${base}/v1/api/result?id=${encodeURIComponent(j.id!)}`, {
+        headers: { Authorization: `Bearer ${settings.apiKey}` },
+      })
+      if (!q.ok) continue
+      const qj = (await q.json().catch(() => null)) as GrsaiResult | null
+      if (!qj) continue
+      if (qj.status === 'succeeded') { j = qj; break }
+      if (qj.status === 'failed' || qj.status === 'violation') {
+        throw new Error(qj.error || '生成失败')
+      }
+      console.log('[generateGrsai] polling:', qj.status, qj.progress ?? '')
+    }
+    if (j.status !== 'succeeded') throw new Error(`任务超时（${settings.timeout}秒）`)
+  }
+
+  if (j.status === 'violation' || j.status === 'failed') {
+    throw new Error(j.error || '生成失败')
+  }
+
+  const urls = (j.results || []).map((r) => r?.url).filter(Boolean) as string[]
+  if (!urls.length) throw new Error('接口未返回图片')
+
+  // 下载图片转 dataURL
+  const images: string[] = []
+  for (const url of urls) {
+    try {
+      const blob = await (await fetch(url, { cache: 'no-store' })).blob()
+      images.push(await blobToDataUrl(blob))
+    } catch { /* skip */ }
+  }
+  if (!images.length) throw new Error('图片下载失败')
+  return { images }
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as string)
+    reader.onerror = reject
+    reader.readAsDataURL(blob)
+  })
 }

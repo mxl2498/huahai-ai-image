@@ -695,8 +695,11 @@ export const useStore = create<AppState>()(
           merged.settings.providerKeys['pangyu'] = merged.settings.pangyuApiKey
           delete merged.settings.pangyuApiKey
         }
-        // 模型名统一为 gpt-image-2（旧版本可能保存过其他模型名）
-        if (merged.settings.model === '1元包天GPT') merged.settings.model = 'gpt-image-2'
+        // 模型名兼容修正：
+        // GRSAI 未开放模型列表接口：默认 gpt-image-2；其他平台模型由用户拉取/输入
+        if (merged.settings.provider === 'grsai' && !merged.settings.model) {
+          merged.settings.model = 'gpt-image-2'
+        }
         return merged
       },
     },
@@ -815,6 +818,12 @@ export async function submitTask() {
 
   if (!settings.apiKey) {
     showToast('请先在设置中配置 API Key', 'error')
+    useStore.getState().setShowSettings(true)
+    return
+  }
+
+  if (!settings.model.trim()) {
+    showToast('请先在设置中选择模型（拉取或手动输入）', 'error')
     useStore.getState().setShowSettings(true)
     return
   }
