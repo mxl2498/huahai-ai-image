@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">花海Ai生图</string>
+    <string name="title_activity_main">花海Ai生图</string>
+    <string name="package_name">com.huahai.aigen</string>
+    <string name="custom_url_scheme">com.huahai.aigen</string>
+</resources>

@@ -1,0 +1,141 @@
+import { useEffect, useCallback, useState } from 'react'
+import { initStore } from './store'
+import { useStore } from './store'
+import { normalizeBaseUrl } from './lib/api'
+import { isNative } from './lib/platform'
+import { usePullToRefresh } from './hooks/usePullToRefresh'
+import { setStatusBarStyle, setStatusBarColor, onNetworkChange, onAppStateChange } from './lib/native'
+import { requestNotificationPermission } from './lib/native'
+import { resumeInProgressTasks } from './store'
+import Header from './components/Header'
+import CreatePanel from './components/CreatePanel'
+import WorkspaceBar from './components/WorkspaceBar'
+import TaskGrid from './components/TaskGrid'
+import DetailModal from './components/DetailModal'
+import Lightbox from './components/Lightbox'
+import SettingsModal from './components/SettingsModal'
+import FetchTaskModal from './components/FetchTaskModal'
+import PhotoLibraryModal from './components/PhotoLibraryModal'
+import StatsModal from './components/StatsModal'
+import DbManageModal from './components/DbManageModal'
+import MaskHelpModal from './components/MaskHelpModal'
+import MaskEditor from './components/MaskEditor'
+import ConfirmDialog from './components/ConfirmDialog'
+import Toast from './components/Toast'
+import UpdateBanner from './components/UpdateBanner'
+
+export default function App() {
+  const setSettings = useStore((s) => s.setSettings)
+  const showToast = useStore((s) => s.showToast)
+  const darkMode = useStore((s) => s.darkMode)
+  const refreshTasks = useCallback(async () => {
+    await initStore()
+    showToast('已刷新', 'success')
+  }, [showToast])
+  const { pullDistance, refreshing, onTouchStart, onTouchMove, onTouchEnd } = usePullToRefresh(refreshTasks)
+  const [offline, setOffline] = useState(false)
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode)
+    if (isNative()) {
+      setStatusBarStyle(darkMode)
+      setStatusBarColor(darkMode ? '#111827' : '#ffffff')
+    }
+  }, [darkMode])
+
+  // 状态栏 + 网络监听 + 生命周期
+  useEffect(() => {
+    if (isNative()) {
+      setStatusBarStyle(false)
+      setStatusBarColor('#ffffff')
+      requestNotificationPermission()
+    }
+    const cleanupNet = onNetworkChange((connected) => {
+      setOffline(!connected)
+      if (!connected) showToast('网络已断开', 'error')
+      else showToast('网络已恢复', 'success')
+    })
+    // APP 回到前台时恢复中断的任务
+    const cleanupApp = onAppStateChange(({ isActive }) => {
+      if (isActive) resumeInProgressTasks(true)
+    })
+    return () => { cleanupNet(); cleanupApp() }
+  }, [])
+
+  useEffect(() => {
+    const searchParams = new URLSearchParams(window.location.search)
+    const nextSettings: { baseUrl?: string; apiKey?: string } = {}
+
+    const apiUrlParam = searchParams.get('apiUrl')
+    if (apiUrlParam !== null) {
+      nextSettings.baseUrl = normalizeBaseUrl(apiUrlParam.trim())
+    }
+
+    const apiKeyParam = searchParams.get('apiKey')
+    if (apiKeyParam !== null) {
+      nextSettings.apiKey = apiKeyParam.trim()
+    }
+
+    if (Object.keys(nextSettings).length > 0) {
+      setSettings(nextSettings)
+
+      searchParams.delete('apiUrl')
+      searchParams.delete('apiKey')
+
+      const nextSearch = searchParams.toString()
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+      window.history.replaceState(null, '', nextUrl)
+    }
+
+    initStore().catch(() => {})
+  }, [setSettings])
+
+  return (
+    <>
+      <Header />
+      <UpdateBanner />
+      {/* 离线提示 */}
+      {offline && (
+        <div className="fixed top-14 left-0 right-0 z-50 bg-red-500 text-white text-center py-1.5 text-xs font-medium" style={{ top: 'calc(3.5rem + var(--safe-top))' }}>
+          网络已断开，部分功能不可用
+        </div>
+      )}
+      {/* 下拉刷新指示器 */}
+      {pullDistance > 0 && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-20 flex items-center justify-center transition-all duration-200"
+          style={{ transform: `translateX(-50%) translateY(${pullDistance - 40}px)` }}>
+          <div className={`w-8 h-8 rounded-full bg-white shadow-md flex items-center justify-center ${refreshing ? 'animate-spin' : ''}`}>
+            <svg className="w-4 h-4 text-orange-500" fill="none" viewBox="0 0 24 24">
+              <path stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                d={refreshing
+                  ? "M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                  : "M19 14l-7 7m0 0l-7-7m7 7V3"} />
+            </svg>
+          </div>
+        </div>
+      )}
+      <main
+        className="px-4 sm:px-6 pb-24 max-w-3xl mx-auto"
+        style={{ paddingBottom: 'calc(6rem + var(--safe-bottom))' }}
+        onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
+      >
+        <div className="mt-4">
+          <CreatePanel />
+        </div>
+        <WorkspaceBar />
+        <TaskGrid />
+      </main>
+      <DetailModal />
+      <Lightbox />
+      <SettingsModal />
+      <FetchTaskModal />
+      <PhotoLibraryModal />
+      <StatsModal />
+      <MaskEditor />
+      <MaskHelpModal />
+      <DbManageModal />
+      <ConfirmDialog />
+      <Toast />
+    </>
+  )
+}
