@@ -29,3 +29,19 @@ test('reject error pages and empty downloads', async t => {
     send.mock.restore()
   }
 })
+
+test('GRSAI retries status lookup without resubmitting', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'setTimeout', (callback, ms) => {
+    if (ms === 3000) queueMicrotask(callback)
+  })
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push(init.method || 'GET')
+    if (calls.length === 1) return Response.json({status:'running', id:'job-42'})
+    assert.match(url, /result\?id=job-42$/)
+    if (calls.length === 2) throw new TypeError('offline')
+    return new Response(null, {status:401})
+  })
+  await assert.rejects(api.submitGenerationSync({...settings, provider:'grsai'}, 'test', params), /job-42.*401/)
+  assert.deepEqual(calls, ['POST','GET','GET'])
+})
