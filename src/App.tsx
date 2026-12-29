@@ -51,9 +51,9 @@ export default function App() {
     document.documentElement.classList.toggle('dark', darkMode)
     if (isNative()) {
       setStatusBarStyle(darkMode)
-      setStatusBarColor(darkMode ? '#171817' : '#f7f6f2')
+      setStatusBarColor(getComputedStyle(document.documentElement).getPropertyValue('--paper').trim())
     }
-  }, [darkMode])
+  }, [darkMode, accent])
 
   // 状态栏 + 网络监听 + 生命周期
   useEffect(() => {
