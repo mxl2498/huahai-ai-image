@@ -1,4 +1,4 @@
-﻿package com.huahai.aigen;
+package com.huahai.aigen;
 
 import android.content.Intent;
 import androidx.core.content.ContextCompat;

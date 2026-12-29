@@ -1,4 +1,4 @@
-﻿package com.huahai.aigen;
+package com.huahai.aigen;
 
 import android.app.*;
 import android.content.Intent;
