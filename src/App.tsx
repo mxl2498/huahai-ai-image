@@ -7,7 +7,6 @@ import { usePullToRefresh } from './hooks/usePullToRefresh'
 import { setStatusBarStyle, setStatusBarColor, onNetworkChange, onAppStateChange } from './lib/native'
 import { requestNotificationPermission } from './lib/native'
 import { resumeInProgressTasks } from './store'
-import Inspiration from './components/Inspiration'
 import { Title, Materials, Profile, EmptyGallery } from './components/StudioPages'
 import Header, { Navigation } from './components/Header'
 import CreatePanel from './components/CreatePanel'
@@ -31,7 +30,6 @@ export default function App() {
   const showToast = useStore((s) => s.showToast)
   const [submitting, setSubmitting] = useState(false)
   const [tab, setTab] = useState(0)
-  const latest = useStore(s => s.tasks[0])
   const go = (page: number) => {
     setTab(page)
     window.scrollTo(0, 0)
@@ -63,7 +61,7 @@ export default function App() {
     const cleanupNet = onNetworkChange((connected) => {
       setOffline(!connected)
       if (!connected) showToast('网络已断开', 'error')
-      else { showToast('网络已恢复', 'success'); resumeInProgressTasks(true) }
+      else resumeInProgressTasks(true)
     })
     // APP 回到前台时恢复中断的任务
     const cleanupApp = onAppStateChange(({ isActive }) => {
@@ -124,20 +122,11 @@ export default function App() {
           </div>
         </div>
       )}
-      <main className="studio" key={tab}
+      <main className={tab === 0 ? "studio create-home" : "studio"} key={tab}
         onTouchStart={tab === 1 ? onTouchStart : undefined}
         onTouchMove={tab === 1 ? onTouchMove : undefined}
         onTouchEnd={tab === 1 ? onTouchEnd : undefined}>
-        {tab === 0 && <>
-          <Title kicker="CREATE" title="画面创作"/>
-          <CreatePanel submitting={submitting} setSubmitting={setSubmitting}/>
-          {latest && <button className="latest" onClick={() => go(1)}>
-            {latest.outputUrls[0] && <img src={latest.outputUrls[0]} alt=""/>}
-            <span>{latest.status === 'completed' ? '最近作品' : latest.status === 'failed' ? '生成失败' : '正在生成'}</span>
-            <span className="truncate">{latest.prompt || '参考图创作'}</span> →
-          </button>}
-          <Inspiration/>
-        </>}
+        {tab === 0 && <CreatePanel gallery={()=>go(1)} submitting={submitting} setSubmitting={setSubmitting}/>}
         {tab === 1 && <>
           <Title kicker="GALLERY" title="我的作品"/>
           {hasTasks ? <><WorkspaceBar/><TaskGrid/></> : <EmptyGallery create={create}/>}

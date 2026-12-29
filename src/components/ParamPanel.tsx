@@ -1,15 +1,10 @@
 import { useRef, useState } from 'react'
 import { useStore, addImageFromFile } from '../store'
-import { getProviderConfig } from '../types'
+import { getProviderConfig, SUPPORTED_RATIOS, BANANA_LONG, isBanana3 } from '../types'
 import { isNative } from '../lib/platform'
 import Select from './Select'
 
 const SIZE_PATTERN = /^\s*(\d+)\s*[xX×]\s*(\d+)\s*$/
-const PRESET_RATIOS = [
-  'auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5',
-  '16:9', '9:16', '2:1', '1:2', '21:9', '9:21',
-]
-
 function SizeInput({
   value,
   onChange,
@@ -17,7 +12,9 @@ function SizeInput({
   value: string
   onChange: (v: string) => void
 }) {
-  const isCustom = value && !PRESET_RATIOS.includes(value)
+  const model = useStore(s=>s.settings.model)
+  const ratios = isBanana3(model) ? [...SUPPORTED_RATIOS, ...Object.keys(BANANA_LONG)] : SUPPORTED_RATIOS
+  const isCustom = SIZE_PATTERN.test(value)
   const [mode, setMode] = useState<'preset' | 'custom'>(isCustom ? 'custom' : 'preset')
   const parsed = value.match(SIZE_PATTERN)
   const [customW, setCustomW] = useState(parsed ? parsed[1] : '1024')
@@ -73,7 +70,7 @@ function SizeInput({
   }
 
   return <div className="ratios">
-    {PRESET_RATIOS.map(r => {
+    {ratios.map(r => {
       const [w,h] = r === 'auto' ? [1,1] : r.split(':').map(Number)
       return <button key={r} aria-pressed={value === r} onClick={() => onChange(r)}>
         <i style={{width: 19*w/Math.max(w,h),height:19*h/Math.max(w,h),borderStyle:r === 'auto' ? 'dashed' : 'solid'}}/>

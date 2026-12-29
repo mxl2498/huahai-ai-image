@@ -301,3 +301,15 @@ export const SUPPORTED_RATIOS = [
   'auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5',
   '16:9', '9:16', '2:1', '1:2', '21:9', '9:21',
 ]
+
+export function isBanana3(model: string) {
+  return /banana[\s._-]*3(?!\d)/i.test(model)
+}
+
+// Nano Banana 3 pixel equivalents for adapters accepting only WxH.
+export const BANANA_LONG: Record<string,Record<string,string>> = {
+  '1:4': {'1k':'512x2048', '2k':'1024x4096', '4k':'2048x8192'},
+  '4:1': {'1k':'2048x512', '2k':'4096x1024', '4k':'8192x2048'},
+  '1:8': {'1k':'352x2816', '2k':'704x5632', '4k':'1408x11264'},
+  '8:1': {'1k':'2816x352', '2k':'5632x704', '4k':'11264x1408'},
+}

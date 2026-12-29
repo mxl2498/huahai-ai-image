@@ -1,14 +1,15 @@
+import PreviewStage from './PreviewStage'
 import DesignTools from './DesignTools'
 import { ImagePlus, SlidersHorizontal, WandSparkles, Brush } from 'lucide-react'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
 import { getProviderConfig } from '../types'
-import { useRef, useEffect, useState, useCallback } from 'react'
+import { useRef, useEffect, useState } from 'react'
 import { useStore, submitTask, addImageFromFile } from '../store'
 import { isNative } from '../lib/platform'
 import ParamPanel from './ParamPanel'
 
-export default function CreatePanel({ submitting, setSubmitting }: { submitting: boolean; setSubmitting: (v: boolean) => void }) {
+export default function CreatePanel({ gallery, submitting, setSubmitting }: { gallery:()=>void; submitting: boolean; setSubmitting: (v: boolean) => void }) {
   const editingId=useStore(s=>s.editingId)
   const parent=useStore(s=>s.editingId ? s.tasks.find(t=>t.id===s.editingId) : undefined)
   const prompt = useStore((s) => s.prompt)
@@ -24,7 +25,6 @@ export default function CreatePanel({ submitting, setSubmitting }: { submitting:
   const showToast = useStore((s) => s.showToast)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [showParams, setShowParams] = useState(false)
   useBodyScrollLock(showParams)
   useCloseOnEscape(showParams, () => setShowParams(false))
@@ -144,19 +144,6 @@ export default function CreatePanel({ submitting, setSubmitting }: { submitting:
     }
   }
 
-  // 输入框自适应高度
-  const adjustHeight = useCallback(() => {
-    const el = textareaRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = Math.min(el.scrollHeight, 132) + 'px'
-  }, [])
-  useEffect(() => { adjustHeight() }, [prompt, adjustHeight])
-  useEffect(() => {
-    window.addEventListener('resize', adjustHeight)
-    return () => window.removeEventListener('resize', adjustHeight)
-  }, [adjustHeight])
-
   // 参数摘要
   const ratioLabel = params.size === 'auto' ? '自动' : params.size
   const resLabel = params.resolution.toUpperCase()
@@ -180,6 +167,7 @@ export default function CreatePanel({ submitting, setSubmitting }: { submitting:
       )}
 
       <div className="composer">
+        <PreviewStage pick={pickImage} gallery={gallery}/>
         <DesignTools/>
         {editingId && <div className="revision">
           <button onClick={()=>{useStore.getState().clearInputImages();setPrompt('')}}>结束改图</button>
@@ -187,10 +175,10 @@ export default function CreatePanel({ submitting, setSubmitting }: { submitting:
           <details><summary>查看前序要求</summary>{[...(parent?.history || []),parent?.prompt].map((v,i)=><p key={i}>{i+1}. {v}</p>)}</details>
         </div>}
         <div className="prompt-box">
-          <div className="composer-label"><b>画面描述</b><span>{prompt.length} 字</span></div>
+          <div className="composer-label"><b>画面描述</b><span>{qualityLabel} · {fmtLabel} · {nLabel || '1 张'}　{prompt.length} 字</span></div>
           {/* 参考图 + 蒙版缩略 */}
           {(inputImages.length > 0 || maskImage) && (
-            <div className="flex flex-wrap max-h-32 overflow-y-auto items-center gap-2 px-1 py-2">
+            <div className="reference-strip flex overflow-x-auto items-center gap-3 px-1 py-2">
               {inputImages.map((img, idx) => (
                 <div key={img.id} className="relative">
                   <img src={img.dataUrl} className="w-12 h-12 rounded-xl object-cover border border-gray-100 dark:border-gray-700" alt="" />
@@ -233,9 +221,9 @@ export default function CreatePanel({ submitting, setSubmitting }: { submitting:
           )}
 
           {/* 输入行 */}
-          <div>
+          <div className="prompt-space">
             <textarea
-              id="prompt" aria-label="画面描述" ref={textareaRef}
+              id="prompt" aria-label="画面描述"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => {
@@ -244,9 +232,9 @@ export default function CreatePanel({ submitting, setSubmitting }: { submitting:
                   doSubmit()
                 }
               }}
-              rows={3}
+              rows={2}
               placeholder={editingId?"这次要修改哪里？":"写下主体、场景、光线和风格…"}
-              className="min-w-0 flex-1 px-2 py-2.5 bg-transparent text-[15px] leading-relaxed resize-none outline-none placeholder:text-gray-500 dark:placeholder:text-gray-400 max-h-[132px] overflow-y-auto"
+              className="min-w-0 flex-1 px-2 py-2.5 bg-transparent text-[15px] leading-relaxed resize-none outline-none placeholder:text-gray-500 dark:placeholder:text-gray-400 overflow-y-auto"
             />
 
           </div>
@@ -265,7 +253,7 @@ export default function CreatePanel({ submitting, setSubmitting }: { submitting:
           <button className="primary generate" onClick={doSubmit} disabled={submitting || !!(settings.apiKey && !canSubmit)}>
             <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? (editingId?'生成修改版':'生成图片') : '连接模型开始创作'}
           </button>
-          <div className="summary">{qualityLabel}　·　{fmtLabel}　·　{nLabel || '1 张'}</div>
+
           <input
             ref={fileInputRef}
             type="file"

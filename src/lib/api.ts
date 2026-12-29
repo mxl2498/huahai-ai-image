@@ -1,5 +1,5 @@
 import type { AppSettings, ImageGenerationResponse, TaskQueryResponse, TaskParams, UploadImageResponse } from '../types'
-import { RESOLUTION_MAP, getProviderConfig } from '../types'
+import { RESOLUTION_MAP, getProviderConfig, isBanana3, BANANA_LONG } from '../types'
 import { ratioToPixels } from './size'
 
 export function normalizeBaseUrl(url: string): string {
@@ -371,7 +371,8 @@ export async function submitGenerationSync(
   const mime = mimeMap[params.output_format] || 'image/png'
 
   // size 必须为 WxH 像素格式（如 "1024x1024"）；auto/无法解析时按分辨率回退到 1:1
-  let resolvedSize = ratioToPixels(params.size, params.resolution) || params.size
+  const longSize = isBanana3(settings.model) && BANANA_LONG[params.size]?.[params.resolution]
+  let resolvedSize = longSize || ratioToPixels(params.size, params.resolution) || params.size
   if (!/^\d+\s*[xX×]\s*\d+$/.test(resolvedSize)) {
     const tier = (params.resolution as '1k' | '2k' | '4k') || '1k'
     resolvedSize = RESOLUTION_MAP['1:1']?.[tier] || RESOLUTION_MAP['1:1']['1k'] || '1024x1024'
@@ -595,6 +596,7 @@ export async function generateGrsai(
     prompt: prompt.trim(),
     images: inputImageDataUrls || [],
     aspectRatio,
+    ...(isBanana3(settings.model) ? {imageSize:params.resolution.toUpperCase()} : {}),
     replyType: tracking ? 'async' : 'json',
   }
 

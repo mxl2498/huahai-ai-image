@@ -3,7 +3,7 @@ import { explainError } from './lib/errors'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AppSettings, TaskParams, InputImage, TaskRecord, PhotoLibraryImage, Folder } from './types'
-import { DEFAULT_SETTINGS, DEFAULT_PARAMS, getProviderConfig } from './types'
+import { DEFAULT_SETTINGS, DEFAULT_PARAMS, getProviderConfig, isBanana3, BANANA_LONG } from './types'
 import { submitGeneration, submitGenerationSync, queryTask, uploadImage, fetchImageAsDataUrl, compressImage } from './lib/api'
 import { hapticImpact, hapticNotification } from './lib/native'
 import { notifyTaskComplete } from './lib/native'
@@ -537,6 +537,9 @@ export const useStore = create<AppState>()(
           models[next.provider] = next.model
           next.providerKeys = keys
           next.providerModels = models
+          if (BANANA_LONG[st.params.size] && !isBanana3(next.model)) {
+            return {settings:next,params:{...st.params,size:'auto'}}
+          }
           return { settings: next }
         }),
 
@@ -864,6 +867,7 @@ export async function submitTask() {
     setShowSettings(true)
     return showToast('请先配置供应商、密钥和模型','error')
   }
+  if (BANANA_LONG[params.size] && !isBanana3(settings.model)) return showToast('请切换至 Banana 3 或重新选择画面比例','info')
   if (!prompt.trim() && !inputImages.length) return showToast('请输入提示词或添加参考图','error')
   if (tasks.slice(999).some(active)) return showToast('队列已满，请等待任务完成','error')
   if (maskImage && inputImages.length > 1 && settings.multiMode === 'collage') return showToast('遮罩对应第一张参考图，请选择独立多图','error')

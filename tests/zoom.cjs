@@ -27,7 +27,7 @@ async function pinch(){
 const tab=i=>p.locator('nav button').nth(i).click()
 await p.waitForSelector('#prompt')
 
-await p.locator('.prints button').first().click()
+await p.fill('#prompt','Test')
 await p.click('.generate')
 await p.waitForSelector('.latest img')
 await tab(1)

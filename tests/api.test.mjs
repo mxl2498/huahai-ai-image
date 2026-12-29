@@ -1,4 +1,4 @@
-﻿import { test } from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 
@@ -76,4 +76,12 @@ test('GRSAI sends independent images and persists the task ID before polling',as
   await assert.rejects(api.submitGenerationSync({...settings,provider:'grsai'},'test',params,inputs,undefined,track),/403/)
   await assert.rejects(api.submitGenerationSync({...settings,provider:'grsai'},'test',params,inputs,undefined,{...track,id:'remote'}),/403/)
   assert.equal(send.mock.calls.filter(c=>c.arguments[1].method==='POST').length,1)
+})
+
+test('Banana 3 uses the long aspect ratio pixel table for compatible endpoints',async t=>{
+  const send=t.mock.method(globalThis,'fetch',async()=>Response.json({data:[{b64_json:'YQ=='}]}))
+  for(const [size,expected] of [['1:8','1408x11264'],['8:1','11264x1408'],['1:4','2048x8192'],['4:1','8192x2048']]){
+    await api.submitGenerationSync({...settings,provider:'pangyu',model:'banana-3'},'test',{...params,size,resolution:'4k'})
+    assert.equal(JSON.parse(send.mock.calls.at(-1).arguments[1].body).size,expected)
+  }
 })
