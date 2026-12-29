@@ -1,3 +1,4 @@
+import DesignTools from './DesignTools'
 import { ImagePlus, SlidersHorizontal, WandSparkles, Brush } from 'lucide-react'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
@@ -8,6 +9,8 @@ import { isNative } from '../lib/platform'
 import ParamPanel from './ParamPanel'
 
 export default function CreatePanel({ submitting, setSubmitting }: { submitting: boolean; setSubmitting: (v: boolean) => void }) {
+  const editingId=useStore(s=>s.editingId)
+  const parent=useStore(s=>s.editingId ? s.tasks.find(t=>t.id===s.editingId) : undefined)
   const prompt = useStore((s) => s.prompt)
   const setPrompt = useStore((s) => s.setPrompt)
   const inputImages = useStore((s) => s.inputImages)
@@ -177,6 +180,12 @@ export default function CreatePanel({ submitting, setSubmitting }: { submitting:
       )}
 
       <div className="composer">
+        <DesignTools/>
+        {editingId && <div className="revision">
+          <button onClick={()=>{useStore.getState().clearInputImages();setPrompt('')}}>结束改图</button>
+          <b>继续改图 · 第 {(parent?.history?.length || 0)+1} 轮</b>
+          <details><summary>查看前序要求</summary>{[...(parent?.history || []),parent?.prompt].map((v,i)=><p key={i}>{i+1}. {v}</p>)}</details>
+        </div>}
         <div className="prompt-box">
           <div className="composer-label"><b>画面描述</b><span>{prompt.length} 字</span></div>
           {/* 参考图 + 蒙版缩略 */}
@@ -236,7 +245,7 @@ export default function CreatePanel({ submitting, setSubmitting }: { submitting:
                 }
               }}
               rows={3}
-              placeholder="写下主体、场景、光线和风格…"
+              placeholder={editingId?"这次要修改哪里？":"写下主体、场景、光线和风格…"}
               className="min-w-0 flex-1 px-2 py-2.5 bg-transparent text-[15px] leading-relaxed resize-none outline-none placeholder:text-gray-500 dark:placeholder:text-gray-400 max-h-[132px] overflow-y-auto"
             />
 
@@ -254,7 +263,7 @@ export default function CreatePanel({ submitting, setSubmitting }: { submitting:
             </button>
           </div>
           <button className="primary generate" onClick={doSubmit} disabled={submitting || !!(settings.apiKey && !canSubmit)}>
-            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? '生成图片' : '连接模型开始创作'}
+            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? (editingId?'生成修改版':'生成图片') : '连接模型开始创作'}
           </button>
           <div className="summary">{qualityLabel}　·　{fmtLabel}　·　{nLabel || '1 张'}</div>
           <input

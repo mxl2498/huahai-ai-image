@@ -1,5 +1,6 @@
+import { printJpeg, printPlan } from '../lib/studio'
 import { useEffect, useState, useRef, useCallback } from 'react'
-import { useStore, retryTask, removeTask } from '../store'
+import { useStore, editFrom, retryTask, removeTask } from '../store'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { isNative } from '../lib/platform'
@@ -9,12 +10,14 @@ const MIN_ZOOM = 0.5
 const MAX_ZOOM = 10
 const ZOOM_STEP = 0.25
 
-export default function Lightbox() {
+export default function Lightbox({onEdit}:{onEdit:()=>void}) {
+  const [working,busy]=useState(false)
   const lightboxImageUrl = useStore((s) => s.lightboxImageUrl)
   const lightboxImageList = useStore((s) => s.lightboxImageList)
   const lightboxTaskId = useStore((s) => s.lightboxTaskId)
   const setLightboxImageUrl = useStore((s) => s.setLightboxImageUrl)
   const tasks = useStore((s) => s.tasks)
+  const source=tasks.find(t=>t.id===lightboxTaskId)
   const setDetailTaskId = useStore((s) => s.setDetailTaskId)
   const setConfirmDialog = useStore((s) => s.setConfirmDialog)
   const [showMenu, setShowMenu] = useState(false)
@@ -546,6 +549,22 @@ export default function Lightbox() {
 
       {/* 底部提示 */}
       <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-3">
+        {source && !isZoomed && <div className="edit-actions" onClick={e=>e.stopPropagation()}>
+          <button disabled={working} onClick={async()=>{
+            busy(true)
+            try {await editFrom(source,lightboxImageUrl);onEdit()}
+            catch {useStore.getState().showToast('原图读取失败，请检查链接','error')}
+            finally {busy(false)}
+          }}>继续改图</button>
+          {source.params.print && printPlan(source.params.print,source.params.resolution)?.canExport && <button disabled={working} onClick={async()=>{
+            busy(true)
+            try {
+              const ok=await printJpeg(lightboxImageUrl,source.params.print!)
+              useStore.getState().showToast(ok?'已导出 JPG，完整保留画面，比例不符时补白':'保存失败',ok?'success':'error')
+            } catch(err){useStore.getState().showToast(err instanceof Error?err.message:'导出失败','error')}
+            finally {busy(false)}
+          }}>印刷 JPG</button>}
+        </div>}
         {lightboxImageList.length > 1 && !isZoomed && (
           <span className="bg-black/50 text-white text-xs px-3 py-1.5 rounded-full backdrop-blur-sm">
             {currentIndex + 1} / {lightboxImageList.length}

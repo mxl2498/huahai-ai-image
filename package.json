@@ -1,7 +1,7 @@
 {
   "name": "huahai-ai-image",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "cap:sync": "npm run build && cap sync android",
     "test": "node --test tests/api.test.mjs",
-    "test:queue": "node tests/queue.cjs"
+    "test:queue": "node tests/queue.cjs",
+    "test:studio": "node tests/studio.cjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.3.1",

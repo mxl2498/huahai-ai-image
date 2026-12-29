@@ -121,7 +121,7 @@ export async function downloadImage(url: string, filename: string): Promise<bool
       reader.readAsDataURL(blob)
     })
 
-    const ext = blob.type.split('/')[1] || 'png'
+    const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type.split('/')[1] || 'png'
     const mimeType = blob.type || 'image/png'
     const path = `download_${Date.now()}.${ext}`
 
@@ -170,7 +170,7 @@ export async function shareImage(url: string, title?: string): Promise<boolean> 
       reader.readAsDataURL(blob)
     })
 
-    const ext = blob.type.split('/')[1] || 'png'
+    const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type.split('/')[1] || 'png'
     const mimeType = blob.type || 'image/png'
     const path = `share_${Date.now()}.${ext}`
 

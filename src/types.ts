@@ -55,6 +55,8 @@ export function getAllProviders(customProviders?: ProviderConfig[]): ProviderCon
 
 // ===== 设置 =====
 export interface AppSettings {
+  assistantProvider?: string
+  assistantModel?: string
   /** 当前供应商 key */
   provider: string
   baseUrl: string
@@ -83,7 +85,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
 }
 
 // ===== 任务参数 =====
+export interface PrintSpec { width:number; height:number; dpi:number }
 export interface TaskParams {
+  print?: PrintSpec
   size: string
   resolution: '1k' | '2k' | '4k'
   quality: 'auto' | 'low' | 'medium' | 'high'
@@ -134,6 +138,9 @@ export interface PhotoLibraryImage {
 export type TaskStatus = 'submitted' | 'in_progress' | 'completed' | 'failed'
 
 export interface TaskRecord {
+  favorite?: boolean
+  parentId?: string
+  history?: string[]
   job?: {
     model: string
     baseUrl: string

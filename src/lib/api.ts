@@ -307,7 +307,9 @@ async function parseSyncResponse(
     }
 
     if (item.b64_json) {
-      const prefix = item.b64_json.startsWith('data:') ? '' : `data:${mime};base64,`
+      const actual = item.b64_json.startsWith('iVBOR') ? 'image/png' :
+        item.b64_json.startsWith('/9j/') ? 'image/jpeg' : item.b64_json.startsWith('UklG') ? 'image/webp' : mime
+      const prefix = item.b64_json.startsWith('data:') ? '' : `data:${actual};base64,`
       images.push(`${prefix}${item.b64_json}`)
       continue
     }
@@ -398,6 +400,7 @@ export async function submitGenerationSync(
     formData.append('model', settings.model)
     formData.append('n', String(params.n || 1))
     formData.append('size', resolvedSize)
+    if (params.output_format && params.output_format !== 'png') formData.append('output_format',params.output_format)
     if (params.quality && params.quality !== 'auto') {
       formData.append('quality', params.quality)
     }
@@ -426,6 +429,7 @@ export async function submitGenerationSync(
     model: settings.model,
     prompt: prompt.trim(),
     size: resolvedSize,
+    ...(params.output_format && params.output_format !== 'png' ? {output_format:params.output_format} : {}),
     quality: params.quality,
     n: params.n || 1,
   })

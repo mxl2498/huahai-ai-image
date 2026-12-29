@@ -148,7 +148,7 @@ export default function App() {
       <Navigation tab={tab} go={go}/>
       <DetailModal onReuse={create}/>
       <PhotoLibraryModal onSelect={create}/>
-      <Lightbox />
+      <Lightbox onEdit={create}/>
       <SettingsModal />
       <FetchTaskModal />
 

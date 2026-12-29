@@ -400,6 +400,7 @@ export default function DetailModal({ onReuse }: { onReuse: () => void }) {
           </div>
 
           {/* 错误信息 */}
+          {task.params.print && <p className="mb-3 text-sm">成品　{task.params.print.width} × {task.params.print.height} cm · {task.params.print.dpi} DPI</p>}
           {task.remoteTaskId && <div className="mb-3 text-xs text-gray-500 break-all select-text">远程任务编号　{task.remoteTaskId}</div>}
           {task.status === 'failed' && task.error && (
             <div className="mb-4 p-3 bg-red-50 border border-red-100 rounded-xl">

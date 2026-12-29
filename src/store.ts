@@ -421,6 +421,7 @@ export function getTaskStats(): TaskStats {
 // ===== Store 类型 =====
 
 interface AppState {
+  editingId?: string
   // 设置
   settings: AppSettings
   setSettings: (s: Partial<AppSettings>) => void
@@ -554,12 +555,13 @@ export const useStore = create<AppState>()(
         }),
       removeInputImage: (idx) =>
         set((s) => ({
+          ...(idx===0 ? {editingId:undefined,maskImage:null} : {}),
           inputImages: s.inputImages.filter((_, i) => i !== idx),
         })),
       clearInputImages: () =>
         set((s) => {
           for (const img of s.inputImages) imageCache.delete(img.id)
-          return { inputImages: [] }
+          return { inputImages: [], editingId:undefined,maskImage:null }
         }),
       setInputImages: (imgs) => set({ inputImages: imgs }),
 
@@ -573,7 +575,9 @@ export const useStore = create<AppState>()(
 
       // Params
       params: { ...DEFAULT_PARAMS },
-      setParams: (p) => set((s) => ({ params: { ...s.params, ...p } })),
+      setParams: (p) => set((s) => ({ params: {
+        ...s.params, ...((p.size || p.resolution) ? {print:undefined} : {}), ...p
+      } })),
 
       // Tasks
       tasks: [],
@@ -869,7 +873,11 @@ export async function submitTask() {
     mode:cfg.isAsync ? 'async' : cfg.apiStyle || 'openai',
     inputs:inputImages.map(img => ({...img})), mask:maskImage?.dataUrl, collage:settings.multiMode === 'collage',
   }
+  const parent=tasks.find(t=>t.id===useStore.getState().editingId)
+  if (useStore.getState().editingId && !parent) return showToast('上一版已删除，请结束改图后重新开始','error')
+  if (parent && !prompt.trim()) return showToast('请描述这次想修改的内容','info')
   const task: TaskRecord = {
+    parentId:parent?.id, history:parent ? [...(parent.history || []),parent.prompt].slice(-12) : [],
     id:genId(), provider:settings.provider, job, prompt:prompt.trim(), params:{...params},
     inputImageIds:inputImages.map(i => i.id), inputRemoteUrls:[], outputUrls:[],
     status:'submitted', error:null, progress:0, createdAt:Date.now(), finishedAt:null, elapsed:null,
@@ -893,6 +901,10 @@ async function run(t:TaskRecord) {
   let sent = false
   try {
     const settings = jobSettings(t)
+    const requestPrompt = t.parentId
+      ? ['第一张图是上一版成品。保留未要求变更的构图、文字和主体，优先执行本轮要求。',
+         '前序要求（仅作背景）：'+(t.history || []).join('；').slice(-3000),'本轮修改：'+t.prompt].join('\n')
+      : t.prompt
     const cfg = getProviderConfig(settings)!
     const job = t.job
     if (!job && !t.remoteTaskId) throw new Error('旧任务未保存参考图，请复用配置并重新添加图片')
@@ -936,7 +948,7 @@ async function run(t:TaskRecord) {
         const mask = job?.mask ? await upload(job.mask,'mask.png') : undefined
         patch(id,{inputRemoteUrls:urls})
         await mark()
-        remote = await submitGeneration(settings,t.prompt,t.params,urls,mask)
+        remote = await submitGeneration(settings,requestPrompt,t.params,urls,mask)
         await save(remote)
       } else patch(id,{status:'in_progress'})
       const deadline = Date.now() + (settings.timeout || 300)*1000
@@ -961,7 +973,7 @@ async function run(t:TaskRecord) {
       if (t.remoteTaskId && cfg.apiStyle !== 'grsai') throw new Error('此供应商不支持查询原任务')
       if (!t.remoteTaskId) await mark()
       else patch(id,{status:'in_progress'})
-      const output = await submitGenerationSync(settings,t.prompt,t.params,inputs,job?.mask,{id:t.remoteTaskId,save})
+      const output = await submitGenerationSync(settings,requestPrompt,t.params,inputs,job?.mask,{id:t.remoteTaskId,save})
       result = {outputUrls:output.images,usage:output.usage,revisedPrompt:output.revisedPrompt}
     }
     check()
@@ -1051,7 +1063,22 @@ export async function restoreTasks(): Promise<TaskRecord[]> {
 }
 
 /** 复用任务配置 */
+export async function editFrom(task:TaskRecord,url:string) {
+  const dataUrl=url.startsWith('data:') ? url : await fetchImageAsDataUrl(url)
+  useStore.setState({editingId:task.id,inputImages:[{id:genId(),dataUrl}],maskImage:null,
+    prompt:'',params:{...task.params,n:1},lightboxImageUrl:null,detailTaskId:null})
+}
+
+export async function favorites(ids:string[],value:boolean) {
+  const selected=new Set(ids)
+  const {tasks,setTasks,showToast}=useStore.getState()
+  setTasks(tasks.map(t=>selected.has(t.id)?{...t,favorite:value}:t))
+  try { await persistQueue() }
+  catch { showToast('收藏写入失败，请检查存储空间','error') }
+}
+
 export function reuseConfig(task: TaskRecord) {
+  useStore.setState({editingId:taskById(task.parentId || "")?.id})
   const { setPrompt, setParams, showToast } = useStore.getState()
   if (task.job) {
     useStore.getState().setInputImages(task.job.inputs)
@@ -1099,6 +1126,7 @@ export function removeTasks(taskIds: string[]) {
   if (!taskIds.length) return
   const idSet = new Set(taskIds)
   const { tasks, setTasks, folders, setFolders, clearSelection, showToast } = useStore.getState()
+  if (tasks.some(t=>idSet.has(t.id) && active(t))) return showToast('请取消选择排队或生成中的任务','info')
   const deleted = tasks.filter((t) => idSet.has(t.id))
   const remaining = tasks.filter((t) => !idSet.has(t.id))
   setTasks(remaining)
@@ -1165,7 +1193,7 @@ export async function clearAllData() {
   setTasks([])
   clearInputImages()
   setMaskImage(null)
-  setSettings({ ...DEFAULT_SETTINGS })
+  useStore.setState({settings:{...DEFAULT_SETTINGS},editingId:undefined})
   setParams({ ...DEFAULT_PARAMS })
   setPhotoLibrary([])
   setFolders([])
