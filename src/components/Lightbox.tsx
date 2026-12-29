@@ -506,7 +506,7 @@ export default function Lightbox({onEdit}:{onEdit:()=>void}) {
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        style={{ width: '100%', height: '100%' }}
+        style={{ width: '100%', height: '100%', touchAction: 'none' }}
       >
         {!loaded && (
           <svg className="absolute w-10 h-10 text-white/60 animate-spin" fill="none" viewBox="0 0 24 24">

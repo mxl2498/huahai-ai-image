@@ -10,5 +10,12 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(GallerySaverPlugin.class);
         registerPlugin(InstallerPlugin.class);
         super.onCreate(savedInstanceState);
+        // The photo viewer handles pinch gestures independently of page zoom.
+        if (getBridge() != null) {
+            android.webkit.WebSettings settings = getBridge().getWebView().getSettings();
+            settings.setSupportZoom(false);
+            settings.setBuiltInZoomControls(false);
+            settings.setDisplayZoomControls(false);
+        }
     }
 }

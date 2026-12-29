@@ -142,3 +142,6 @@ nav[aria-label="主导航"]{position:fixed;bottom:0;left:0;right:0;padding-botto
 .bulk button:disabled{opacity:.5}
 @media(min-width:640px){.masonry{columns:3}}
 @media(max-width:370px){.design-tools button,.bulk button{font-size:12px;padding:0 5px}.tool-sheet{padding-inline:14px}}
+
+/* Allow scrolling on both axes without browser pinch or double-tap zoom. */
+html { touch-action: pan-x pan-y; }
