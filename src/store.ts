@@ -421,6 +421,7 @@ export function getTaskStats(): TaskStats {
 // ===== Store 类型 =====
 
 interface AppState {
+  editorSource?: string
   editingId?: string
   // 设置
   settings: AppSettings
@@ -905,10 +906,13 @@ async function run(t:TaskRecord) {
   let sent = false
   try {
     const settings = jobSettings(t)
-    const requestPrompt = t.parentId
+    const description = t.parentId
       ? ['第一张图是上一版成品。保留未要求变更的构图、文字和主体，优先执行本轮要求。',
          '前序要求（仅作背景）：'+(t.history || []).join('；').slice(-3000),'本轮修改：'+t.prompt].join('\n')
       : t.prompt
+    const requestPrompt = t.params.exclude?.trim()
+      ? description + '\n请勿在画面中出现以下内容：' + t.params.exclude.trim()
+      : description
     const cfg = getProviderConfig(settings)!
     const job = t.job
     if (!job && !t.remoteTaskId) throw new Error('旧任务未保存参考图，请复用配置并重新添加图片')
@@ -1089,7 +1093,7 @@ export function reuseConfig(task: TaskRecord) {
     useStore.getState().setMaskImage(task.job.mask ? {id:genId(),dataUrl:task.job.mask} : null)
   }
   setPrompt(task.prompt)
-  setParams(task.params)
+  setParams({exclude:"", ...task.params})
   showToast('已复用配置到输入框', 'success')
 }
 
@@ -1198,7 +1202,7 @@ export async function clearAllData() {
   clearInputImages()
   setMaskImage(null)
   useStore.setState({settings:{...DEFAULT_SETTINGS},editingId:undefined})
-  setParams({ ...DEFAULT_PARAMS })
+  setParams({ exclude:"", ...DEFAULT_PARAMS })
   setPhotoLibrary([])
   setFolders([])
   clearSelection()

@@ -2,7 +2,7 @@ import { ArrowUpRight, Shuffle } from 'lucide-react'
 import { useState } from 'react'
 import { useStore } from '../store'
 
-const ideas = [
+export const ideas = [
   ['山海日落', '风景插画', '海边的落日，橘红色太阳沉入远山，深靛色海面闪着细碎金光，两艘白帆船，复古旅行海报，丝网印刷颗粒'],
   ['花开有时', '花店海报', '珊瑚橙的虞美人花束迎风舒展，深绿色花梗，奶油白背景，花店开业海报，左上方留白排版'],
   ['夏日青柠', '产品摄影', '切开的青柠与一瓶透明气泡水，翠绿玻璃瓶，暖黄色背景，逆光水珠，清爽夏日商业摄影'],

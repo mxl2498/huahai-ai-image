@@ -1,4 +1,4 @@
-﻿import { useRef } from 'react'
+import { useRef } from 'react'
 import { ArrowUpRight, ChartNoAxesColumn, ChevronRight, Cloud, Database, FolderOpen, ImagePlus, KeyRound, Moon, RefreshCcw, Sun } from 'lucide-react'
 import { useStore, addImageFromFile, addLibraryImageToInput } from '../store'
 import { APP_VERSION } from '../lib/version'
@@ -47,7 +47,7 @@ export function Profile() {
   return <>
     <Title kicker="PREFERENCES" title="我的工作室"/>
     <button className="account" onClick={() => store.setShowSettings(true)}>
-      <ArrowUpRight className="float-right"/>
+      <img src="/brand.jpg" alt="花海广告 HuaHai AD" className="float-right w-20 rounded-xl ml-3"/>
       <small>{settings.apiKey ? getProviderConfig(settings)?.label : '模型尚未连接'}</small>
       <strong>{settings.apiKey ? settings.model || '选择模型' : '配置生图服务'}</strong>
       <span>{tasks.length} 个任务　 /　 {tasks.reduce((n,t) => n+t.outputUrls.length,0)} 张图片</span>

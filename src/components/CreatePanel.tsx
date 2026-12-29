@@ -1,9 +1,12 @@
 import PreviewStage from './PreviewStage'
 import DesignTools from './DesignTools'
-import { ImagePlus, SlidersHorizontal, WandSparkles, Brush } from 'lucide-react'
+import QuickModel from './QuickModel'
+import { ideas } from './Inspiration'
+import { ratioToPixels } from '../lib/size'
+import { BANANA_LONG } from '../types'
+import { ImagePlus, SlidersHorizontal, WandSparkles, Shuffle, Expand, Ban } from 'lucide-react'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
-import { getProviderConfig } from '../types'
 import { useRef, useEffect, useState } from 'react'
 import { useStore, submitTask, addImageFromFile } from '../store'
 import { isNative } from '../lib/platform'
@@ -25,8 +28,14 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
   const showToast = useStore((s) => s.showToast)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [modelOpen,showModel]=useState(false)
+  const [expanded,expand]=useState(false)
+  const [excluding,exclude]=useState(false)
+  const setParams=useStore(s=>s.setParams)
+  const quickSize=BANANA_LONG[params.size]?.[params.resolution] || ratioToPixels(params.size,params.resolution)
   const [showParams, setShowParams] = useState(false)
-  useBodyScrollLock(showParams)
+  useBodyScrollLock(showParams || expanded)
+  useCloseOnEscape(expanded,()=>expand(false))
   useCloseOnEscape(showParams, () => setShowParams(false))
   const dragCounter = useRef(0)
   const [isDragging, setIsDragging] = useState(false)
@@ -146,13 +155,19 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
 
   // 参数摘要
   const ratioLabel = params.size === 'auto' ? '自动' : params.size
-  const resLabel = params.resolution.toUpperCase()
+
   const qualityLabel = {auto: '自动画质', low: '快速', medium: '均衡', high: '精细'}[params.quality]
   const fmtLabel = params.output_format.toUpperCase()
-  const nLabel = params.n > 1 ? `${params.n} 张` : ''
+
 
   return (
     <>
+      {modelOpen && <QuickModel close={()=>showModel(false)}/>}
+      {expanded && <section className="full-prompt" role="dialog" aria-label="完整提示词">
+        <div className="section-label"><h2>画面描述</h2><button onClick={()=>expand(false)}>完成</button></div>
+        <textarea autoFocus aria-label="完整描述" value={prompt} onChange={e=>setPrompt(e.target.value)}/>
+        <small>{prompt.length} 字</small>
+      </section>}
       {isDragging && (
         <div className="fixed inset-0 z-[100] bg-white/60 dark:bg-gray-950/60 backdrop-blur-md flex items-center justify-center pointer-events-none">
           <div className="flex flex-col items-center gap-3">
@@ -175,7 +190,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
           <details><summary>查看前序要求</summary>{[...(parent?.history || []),parent?.prompt].map((v,i)=><p key={i}>{i+1}. {v}</p>)}</details>
         </div>}
         <div className="prompt-box">
-          <div className="composer-label"><b>画面描述</b><span>{qualityLabel} · {fmtLabel} · {nLabel || '1 张'}　{prompt.length} 字</span></div>
+          <div className="composer-label"><b>画面描述</b><button title="生成参数" onClick={()=>setShowParams(true)}><SlidersHorizontal size={14}/>{qualityLabel} · {fmtLabel}</button><button aria-label="展开描述" onClick={()=>expand(true)}><Expand size={16}/></button></div>
           {/* 参考图 + 蒙版缩略 */}
           {(inputImages.length > 0 || maskImage) && (
             <div className="reference-strip flex overflow-x-auto items-center gap-3 px-1 py-2">
@@ -244,14 +259,26 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
           </div>}
           <div className="composer-tools">
             <button onClick={pickImage} disabled={atImageLimit} title="添加参考图"><ImagePlus size={17}/>参考图</button>
-            {inputImages.length > 0 && getProviderConfig(settings)?.apiStyle !== 'grsai' &&
-              <button onClick={() => useStore.getState().setShowMaskEditor(true)}><Brush size={15}/>遮罩</button>}
-            <button title="生成参数" onClick={() => setShowParams(true)}>
-              <SlidersHorizontal size={16}/>{ratioLabel} · {resLabel}
-            </button>
+            <button aria-pressed={!!params.exclude || excluding} onClick={()=>exclude(!excluding)}><Ban size={15}/>排除内容</button>
+            <button onClick={()=>{
+              const options=ideas.filter(i=>i[2]!==prompt)
+              const next=options[Math.floor(Math.random()*options.length)][2]
+              if(prompt.trim())useStore.getState().setConfirmDialog({title:'换一条灵感',message:next,action:()=>setPrompt(next),variant:'primary'})
+              else setPrompt(next)
+            }}><Shuffle size={15}/>随机灵感</button>
+          </div>
+          {excluding && <div className="negative"><input aria-label="排除内容" placeholder="例如：水印、多余文字、杂乱背景" value={params.exclude||''} onChange={e=>setParams({exclude:e.target.value})}/><button onClick={()=>{setParams({exclude:''});exclude(false)}}>清除</button></div>}
+          </div>
+          <div className="fast-controls">
+            <button onClick={()=>showModel(true)}><small>模型</small><b>{settings.model||'选择模型'}</b></button>
+            <button onClick={()=>setShowParams(true)}><small>比例</small><b>{ratioLabel}</b></button>
+            <label>分辨率<select aria-label="分辨率" value={params.resolution} onChange={e=>setParams({resolution:e.target.value as typeof params.resolution})}>
+              {['1k','2k','4k'].map(v=><option key={v} value={v}>{v.toUpperCase()}</option>)}</select></label>
+            <label>张数<select aria-label="张数" value={params.n} onChange={e=>setParams({n:+e.target.value})}>
+              {[1,2,3,4].map(n=><option key={n} value={n}>{n} 张</option>)}</select></label>
           </div>
           <button className="primary generate" onClick={doSubmit} disabled={submitting || !!(settings.apiKey && !canSubmit)}>
-            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? (editingId?'生成修改版':'生成图片') : '连接模型开始创作'}
+            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? (editingId?'生成修改版':params.n>1?`生成 ${params.n} 张图片`:'生成图片') : '连接模型开始创作'}
           </button>
 
           <input
@@ -265,7 +292,6 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
               e.target.value = ''
             }}
           />
-        </div>
       </div>
 
       {/* 参数面板弹层 */}
@@ -285,6 +311,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
               </button>
             </div>
             <ParamPanel compact />
+            {quickSize && <p className="version">参考尺寸 {quickSize.replace('x',' × ')} px · 以模型输出为准</p>}
             <button className="primary w-full mt-5" onClick={() => setShowParams(false)}>完成</button>
           </div>
         </div>

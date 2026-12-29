@@ -55,6 +55,7 @@ export function getAllProviders(customProviders?: ProviderConfig[]): ProviderCon
 
 // ===== 设置 =====
 export interface AppSettings {
+  accent?: 'orange' | 'blue' | 'jade'
   assistantProvider?: string
   assistantModel?: string
   /** 当前供应商 key */
@@ -87,6 +88,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 // ===== 任务参数 =====
 export interface PrintSpec { width:number; height:number; dpi:number }
 export interface TaskParams {
+  exclude?: string
   print?: PrintSpec
   size: string
   resolution: '1k' | '2k' | '4k'

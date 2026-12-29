@@ -36,6 +36,8 @@ export default function App() {
   }
   const create = () => go(0)
   const hasTasks = useStore(s => s.tasks.length > 0)
+  const accent = useStore(s=>s.settings.accent)
+  useEffect(()=>{document.documentElement.dataset.accent=accent || 'orange'},[accent])
   const darkMode = useStore((s) => s.darkMode)
   const refreshTasks = useCallback(async () => {
     await initStore()
@@ -100,7 +102,7 @@ export default function App() {
 
   return (
     <>
-      <Header />
+      <Header history={()=>go(1)}/>
       <UpdateBanner />
       {/* 离线提示 */}
       {offline && (

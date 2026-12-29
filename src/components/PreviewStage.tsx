@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Expand, ImagePlus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { fetchImageAsDataUrl } from '../lib/api'
 import { useStore } from '../store'
 
 export default function PreviewStage({ pick, gallery }: {pick:()=>void; gallery:()=>void}) {
@@ -32,6 +33,12 @@ export default function PreviewStage({ pick, gallery }: {pick:()=>void; gallery:
         <b>{url?'预览不可用，添加参考图':'添加参考图'}</b>
         <small>也可以直接输入描述，生成后在这里预览</small>
       </button>}
+    {url && broken!==url && <button className="stage-edit" onClick={async()=>{
+      try {
+        const editorSource=url.startsWith('data:')?url:await fetchImageAsDataUrl(url)
+        useStore.setState({editorSource,showMaskEditor:true})
+      }catch{useStore.getState().showToast('底图读取失败','error')}
+    }}>圈选编辑</button>}
     {!!refs.length && last && <div className="stage-switch">
       <button aria-pressed={reference} onClick={()=>{setShowRefs(true);setIndex(0)}}>参考图</button>
       <button aria-pressed={!reference} onClick={()=>{setShowRefs(false);setIndex(0)}}>生成结果</button>

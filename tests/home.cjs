@@ -33,7 +33,7 @@ await p.fill('#prompt','横幅')
 for (const ratio of ['1:8','8:1']){
   await p.click('[title="生成参数"]')
   await p.getByText(ratio,{exact:true}).click()
-  await p.getByText('4K',{exact:true}).click()
+  await p.getByRole('button',{name:'4K',exact:true}).click()
   await p.getByText('完成',{exact:true}).click()
   await Promise.all([p.waitForRequest(r=>r.url().endsWith('/generate')),p.click('.generate')])
   await p.waitForSelector('.latest img')
@@ -50,7 +50,7 @@ if(process.env.STUDIO_SHOTS && width===390){
   await p.waitForSelector('[role=status]',{state:'hidden',timeout:6000})
   await p.screenshot({path:'../home-result.png'})
 }
-await p.setInputFiles('.prompt-box input[type=file]', ['public/logo.png','public/print-1.svg'])
+await p.setInputFiles('.composer input[type=file]', ['public/logo.png','public/print-1.svg'])
 await p.waitForSelector('.stage-pages')
 await p.click('[aria-label="下一张"]')
 await p.click('.stage-switch button:last-child')

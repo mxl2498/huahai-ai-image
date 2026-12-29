@@ -507,8 +507,11 @@ export default function SettingsModal() {
               <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
               </svg>
-              外观
+              外观主题
             </h4>
+            <div className="choices mb-3">
+              {(['orange','blue','jade'] as const).map((accent,i)=><button key={accent} aria-pressed={(draft.accent||'orange')===accent} onClick={()=>commitSettings({...draft,accent})}>{['花海橙','雾蓝','青玉'][i]}</button>)}
+            </div>
             <button
               onClick={() => toggleDark()}
               className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-gray-50 border border-gray-100 text-sm text-gray-600 transition-colors hover:bg-gray-100"
@@ -547,6 +550,13 @@ export default function SettingsModal() {
             </div>
           </section>
 
+          <section>
+            <details className="text-sm leading-7"><summary>使用帮助</summary>
+              <p>选择供应商并填写密钥，选择可用模型后输入描述。排除内容会附在提示词中，实际效果取决于模型。</p>
+              <p>点预览区的圈选编辑，用手指圈出范围，或拖出矩形。置入本机图片后，可拖动、缩放或旋转，完成合成后作为参考图使用。</p>
+              <p>AI 重绘需要支持遮罩的接口。返回创作页后确认描述，再提交生成。点击作品大图可下载或继续改图。</p>
+            </details>
+          </section>
           {/* 数据管理 */}
           <section>
             <h4 className="mb-4 text-sm font-medium text-gray-800 flex items-center gap-1.5">
