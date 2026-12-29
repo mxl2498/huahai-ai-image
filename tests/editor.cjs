@@ -9,7 +9,7 @@ const errors=[],requests=[]
 p.on('pageerror',e=>errors.push(e.message))
 await p.route('**/*',r=>{
 const u=new URL(r.request().url())
-if(u.pathname.endsWith('/generate')){requests.push(r.request().postDataJSON());return r.fulfill({json:{status:'succeeded',results:[{url:'https://local.test/print-0.svg'}]}})}
+if(u.pathname.endsWith('/generate')){requests.push(r.request().postDataJSON());return r.fulfill({json:{status:'succeeded',results:[{url:'https://local.test/print-0.svg'},{url:'https://local.test/print-1.svg'}]}})}
 if(u.hostname!=='local.test')return r.abort()
 const path='dist'+(u.pathname==='/'?'/index.html':u.pathname)
 return fs.existsSync(path)?r.fulfill({path}):r.abort()
@@ -54,9 +54,17 @@ await p.mouse.move(rect.x+rect.width*.25,rect.y+rect.height*.25)
 await p.mouse.down()
 await p.mouse.move(rect.x+rect.width*.75,rect.y+rect.height*.75)
 await p.mouse.up()
-await p.click('.actions button:text("标记改图")')
+await p.click('.tools button:text("擦除")')
+const erase=await p.locator('.cut canvas').boundingBox()
+await p.mouse.move(erase.x+erase.width*.4,erase.y+erase.height*.5)
+await p.mouse.down()
+await p.mouse.move(erase.x+erase.width*.6,erase.y+erase.height*.5)
+await p.mouse.up()
+await p.click('.actions button:text("局部重绘")')
 await p.waitForSelector('.cut',{state:'detached'})
-assert.equal(await p.locator('.reference-strip img').count(),1)
+assert.equal(await p.locator('.reference-strip img').count(),2)
+const original=await p.locator('.stage-image img').first().getAttribute('src')
+const mask=await p.locator('img[alt="蒙版"]').getAttribute('src')
 assert.equal(requests.length,0)
 await p.fill('#prompt','换成蓝色')
 await p.click('.generate')
@@ -64,6 +72,33 @@ await p.waitForSelector('img[alt="生成结果"]',{timeout:10000})
 assert.equal(requests[0].images.length,1)
 assert(!('mask' in requests[0]))
 assert(requests[0].prompt.includes('半透明红色') && requests[0].prompt.includes('换成蓝色'))
+for (let index=0;index<2;index++){
+if(index)await p.click('[aria-label="下一张"]')
+const output=await p.locator('.stage-image img').first().getAttribute('src')
+const stats=await p.evaluate(async ([original,mask,output])=>{
+  async function pixels(url){
+    const img=new Image()
+    img.src=url
+    await img.decode()
+    const c=document.createElement('canvas')
+    c.width=img.naturalWidth;c.height=img.naturalHeight
+    const ctx=c.getContext('2d')
+    ctx.drawImage(img,0,0)
+    return ctx.getImageData(0,0,c.width,c.height)
+  }
+  const [a,m,b]=await Promise.all([original,mask,output].map(pixels))
+  let outside=0,inside=0,leaks=0
+  for(let i=0;i<a.data.length;i+=4){
+    const differs=[0,1,2,3].some(k=>a.data[i+k]!==b.data[i+k])
+    if(m.data[i+3]===255){outside++;if(differs)leaks++}
+    if(m.data[i+3]===0 && differs)inside++
+  }
+  return {outside,inside,leaks,width:b.width,height:b.height,erased:m.data[(128*256+128)*4+3]===255}
+},[original,mask,output])
+console.log(stats)
+assert(stats.outside>45000 && stats.inside>10000 && stats.leaks===0)
+assert(stats.width===256 && stats.height===256 && stats.erased)
+}
 assert.deepEqual(errors,[])
 console.log('PASS expanded prompt, selection, undo/redo, layer, composition')
 }

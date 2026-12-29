@@ -157,7 +157,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
   const ratioLabel = params.size === 'auto' ? '自动' : params.size
 
   const qualityLabel = {auto: '自动画质', low: '快速', medium: '均衡', high: '精细'}[params.quality]
-  const fmtLabel = params.output_format.toUpperCase()
+  const fmtLabel = maskImage ? '原尺寸 PNG' : params.output_format.toUpperCase()
 
 
   return (
@@ -214,7 +214,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
                 <div className="relative">
                   <img src={maskImage.dataUrl} className="w-12 h-12 rounded-xl object-cover border-2 border-rose-300" alt="蒙版" />
                   <button
-                    onClick={clearMaskImage}
+                    aria-label="取消局部重绘" onClick={clearMaskImage}
                     className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-gray-800/90 text-white flex items-center justify-center hover:bg-red-500 transition-colors"
                   >
                     <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -235,7 +235,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
             </div>
           )}
 
-          {inputImages.some(img=>img.markedRegion) && <p className="text-xs py-1">红色标记会随图发送，请描述要替换的内容。圈外也可能变化。</p>}
+          {maskImage && <p className="text-xs py-1">局部重绘 · 只替换选区，圈外保留原图</p>}
           {/* 输入行 */}
           <div className="prompt-space">
             <textarea
@@ -249,7 +249,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
                 }
               }}
               rows={2}
-              placeholder={editingId?"这次要修改哪里？":"写下主体、场景、光线和风格…"}
+              placeholder={maskImage?"选区内要改成什么？":editingId?"这次要修改哪里？":"写下主体、场景、光线和风格…"}
               className="min-w-0 flex-1 px-2 py-2.5 bg-transparent text-[15px] leading-relaxed resize-none outline-none placeholder:text-gray-500 dark:placeholder:text-gray-400 overflow-y-auto"
             />
 
@@ -278,7 +278,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
             <label>张数<select aria-label="张数" value={params.n} onChange={e=>setParams({n:+e.target.value})}>
               {[1,2,3,4].map(n=><option key={n} value={n}>{n} 张</option>)}</select></label>
           <button className="primary generate" onClick={doSubmit} disabled={submitting || !!(settings.apiKey && !canSubmit)}>
-            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? (editingId?'生成修改版':params.n>1?`生成 ${params.n} 张`:'生成图片') : '连接模型'}
+            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? (maskImage?'生成局部重绘':editingId?'生成修改版':params.n>1?`生成 ${params.n} 张`:'生成图片') : '连接模型'}
           </button>
           </div>
 

@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AppSettings, TaskParams, InputImage, TaskRecord, PhotoLibraryImage, Folder } from './types'
 import { DEFAULT_SETTINGS, DEFAULT_PARAMS, getProviderConfig, isBanana3, BANANA_LONG } from './types'
+import { renderRegion } from './lib/region'
 import { submitGeneration, submitGenerationSync, queryTask, uploadImage, fetchImageAsDataUrl, compressImage } from './lib/api'
 import { hapticImpact, hapticNotification } from './lib/native'
 import { notifyTaskComplete } from './lib/native'
@@ -872,9 +873,9 @@ export async function submitTask() {
   if (BANANA_LONG[params.size] && !isBanana3(settings.model)) return showToast('请切换至 Banana 3 或重新选择画面比例','info')
   if (!prompt.trim() && !inputImages.length) return showToast('请输入提示词或添加参考图','error')
   if (tasks.slice(999).some(active)) return showToast('队列已满，请等待任务完成','error')
-  if (inputImages.some(img=>img.markedRegion) && !prompt.trim()) return showToast('请描述标记区域要改成什么','info')
+  if ((maskImage || inputImages.some(img=>img.markedRegion)) && !prompt.trim()) return showToast('请描述标记区域要改成什么','info')
   if (maskImage && inputImages.length > 1 && settings.multiMode === 'collage') return showToast('遮罩对应第一张参考图，请选择独立多图','error')
-  if (maskImage && (!inputImages.length || cfg.apiStyle === 'grsai')) return showToast('当前模式无法使用遮罩，请清除遮罩或切换供应商','error')
+  if (maskImage && !inputImages.length) return showToast('请先添加局部重绘底图','error')
   const job: NonNullable<TaskRecord['job']> = {
     model:settings.model, baseUrl:settings.baseUrl, timeout:settings.timeout,
     mode:cfg.isAsync ? 'async' : cfg.apiStyle || 'openai',
@@ -913,6 +914,8 @@ async function run(t:TaskRecord) {
          '前序要求（仅作背景）：'+(t.history || []).join('；').slice(-3000),'本轮修改：'+t.prompt].join('\n')
       : t.prompt
     const marked = t.job?.inputs.flatMap((img,i)=>img.markedRegion ? [i+1] : []) || []
+    const guide = !!t.job?.mask && t.job.mode === 'grsai'
+    if (guide && !marked.includes(1)) marked.unshift(1)
     const description = marked.length
       ? '第'+marked.join('、')+'张参考图的半透明红色区域是编辑标记。只修改标记内的内容，去除标记，保持其余区域、文字、构图不变。修改要求：'+instruction
       : instruction
@@ -937,7 +940,8 @@ async function run(t:TaskRecord) {
     if (!t.remoteTaskId && job) {
       for (const img of job.inputs) {
         check()
-        inputs.push(job.mask ? img.dataUrl : await compressImage(img.dataUrl))
+        if (guide && !inputs.length) inputs.push(await renderRegion(img.dataUrl,job.mask!))
+        else inputs.push(job.mask ? img.dataUrl : await compressImage(img.dataUrl))
       }
       if (job.collage && inputs.length > 1) {
         compositeInputUrl = await compositeImages(inputs,job.mask ? 'png' : t.params.output_format)
@@ -987,10 +991,19 @@ async function run(t:TaskRecord) {
       if (t.remoteTaskId && cfg.apiStyle !== 'grsai') throw new Error('此供应商不支持查询原任务')
       if (!t.remoteTaskId) await mark()
       else patch(id,{status:'in_progress'})
-      const output = await submitGenerationSync(settings,requestPrompt,t.params,inputs,job?.mask,{id:t.remoteTaskId,save})
+      const output = await submitGenerationSync(settings,requestPrompt,t.params,inputs,guide ? undefined : job?.mask,{id:t.remoteTaskId,save})
       result = {outputUrls:output.images,usage:output.usage,revisedPrompt:output.revisedPrompt}
     }
     check()
+    if (job?.mask) {
+      const outputs:string[] = []
+      for (const candidate of result.outputUrls!) {
+        check()
+        outputs.push(await renderRegion(job.inputs[0].dataUrl,job.mask,candidate))
+      }
+      result.outputUrls = outputs
+      check()
+    }
     patch(id,{...result,compositeInputUrl,status:'completed',progress:100,finishedAt:Date.now(),elapsed:Date.now()-started})
     const msg = '生成完成，共 '+result.outputUrls!.length+' 张图片'
     useStore.getState().showToast(msg,'success')

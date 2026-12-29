@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
-import { getProviderConfig } from '../types'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
 import { ArrowLeft, Hand, Lasso, Square, PenTool, Eraser, ImagePlus, Move } from 'lucide-react'
@@ -60,7 +59,6 @@ function Editor({src}:{src:string}){
   useBodyScrollLock(true)
   useCloseOnEscape(true,close)
   const toast=useStore(s=>s.showToast)
-  const supportsMask=useStore(s=>getProviderConfig(s.settings)?.apiStyle!=='grsai')
   const [base,setBase]=useState<HTMLImageElement>()
   const [tool,setTool]=useState('圈选')
   const [stack,setStack]=useState<Scene[]>([empty])
@@ -196,23 +194,17 @@ function Editor({src}:{src:string}){
         ctx.globalCompositeOperation='destination-over'
       }
       ctx.drawImage(base,0,0)
-      const markedRegion=redraw && !supportsMask
-      if(markedRegion){
-        ctx.globalCompositeOperation='source-over'
-        ctx.globalAlpha=.46
-        ctx.drawImage(mask,0,0)
-      }
-      const dataUrl=output.toDataURL('image/png')
+      const dataUrl=redraw && !scene.layer && base.src===src ? src : output.toDataURL('image/png')
       if(dataUrl==='data:,')throw Error()
       const state=useStore.getState()
       const index=state.inputImages.findIndex(i=>state.editorInputId ? i.id===state.editorInputId : i.dataUrl===src)
       const inputImages=[...state.inputImages]
-      const replacement={id:crypto.randomUUID(),dataUrl,markedRegion}
+      const replacement={id:crypto.randomUUID(),dataUrl}
       if(index>=0)inputImages.splice(index,1)
       if(inputImages.length>=16)return toast('参考图已满，请移除一张再合成','info')
       inputImages.unshift(replacement)
       let maskImage=null
-      if(redraw && supportsMask){
+      if(redraw){
         const m=mask.getContext('2d')!
         m.globalCompositeOperation='source-out'
         m.fillStyle='white';m.fillRect(0,0,w,h)
@@ -258,14 +250,14 @@ function Editor({src}:{src:string}){
           onPointerUp={()=>{if(draft)commit(draft)}} onKeyUp={()=>{if(draft)commit(draft)}}/>
           {property==='angle'?l.angle+'°':Math.round(l[property]*100)+'%'}</div>
       </> : tool==='画笔'||tool==='擦除'?<div className="cut-row">笔宽<input type="range" min={3} max={100} value={width} onChange={e=>brush(+e.target.value)}/>{width}</div>:
-      <p>{supportsMask?'圈选后可置入图片，或将选区带回创作页重绘。':'选图可直接替换圈内内容。标记改图会把红色选区画到参考图上，模型可能改动圈外。'}</p>}
+      <p>圈选后点「局部重绘」，填写修改要求。生成后只替换选区，圈外保留原图。</p>}
       <div className="cut-row actions">
         <button disabled={busy||original} onClick={()=>{
           if(l)return finish(false)
           if(bounds())insert.current?.click()
           else toast('请先圈选要替换的区域','info')
         }}>{l?'完成替换':'选图替换'}</button>
-        <button disabled={busy||original} onClick={()=>finish(true)}>{supportsMask?'AI 重绘 →':'标记改图 →'}</button>
+        <button disabled={busy||original} onClick={()=>finish(true)}>局部重绘 →</button>
       </div>
     </div>
   </section>

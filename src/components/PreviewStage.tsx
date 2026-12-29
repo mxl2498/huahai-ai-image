@@ -5,6 +5,7 @@ import { useStore } from '../store'
 
 export default function PreviewStage({ pick, gallery }: {pick:()=>void; gallery:()=>void}) {
   const refs = useStore(s=>s.inputImages)
+  const mask = useStore(s=>s.maskImage)
   const tasks = useStore(s=>s.tasks)
   const newest = tasks[0]
   const last = tasks.find(t=>t.status==='completed' && t.outputUrls.length)
@@ -26,6 +27,8 @@ export default function PreviewStage({ pick, gallery }: {pick:()=>void; gallery:
     {url && broken!==url ?
       <button className="stage-image" aria-label="查看大图" onClick={()=>open(url,images,reference?null:last?.id)}>
         <img src={url} alt={reference?'参考图预览':'生成结果'} onError={()=>setBroken(url)}/>
+        {reference && selected===0 && mask && <img aria-hidden="true" alt="" src={mask.dataUrl}
+          style={{position:'absolute',inset:0,opacity:.32,filter:'brightness(0)',pointerEvents:'none'}}/>}
         <Expand size={32}/>
       </button> :
       <button className="stage-empty" onClick={pick}>
