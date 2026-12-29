@@ -8,7 +8,8 @@ import { setStatusBarStyle, setStatusBarColor, onNetworkChange, onAppStateChange
 import { requestNotificationPermission } from './lib/native'
 import { resumeInProgressTasks } from './store'
 import Inspiration from './components/Inspiration'
-import Header from './components/Header'
+import { Title, Materials, Profile, EmptyGallery } from './components/StudioPages'
+import Header, { Navigation } from './components/Header'
 import CreatePanel from './components/CreatePanel'
 import WorkspaceBar from './components/WorkspaceBar'
 import TaskGrid from './components/TaskGrid'
@@ -28,6 +29,14 @@ import UpdateBanner from './components/UpdateBanner'
 export default function App() {
   const setSettings = useStore((s) => s.setSettings)
   const showToast = useStore((s) => s.showToast)
+  const [submitting, setSubmitting] = useState(false)
+  const [tab, setTab] = useState(0)
+  const latest = useStore(s => s.tasks[0])
+  const go = (page: number) => {
+    setTab(page)
+    window.scrollTo(0, 0)
+  }
+  const create = () => go(0)
   const hasTasks = useStore(s => s.tasks.length > 0)
   const darkMode = useStore((s) => s.darkMode)
   const refreshTasks = useCallback(async () => {
@@ -41,7 +50,7 @@ export default function App() {
     document.documentElement.classList.toggle('dark', darkMode)
     if (isNative()) {
       setStatusBarStyle(darkMode)
-      setStatusBarColor(darkMode ? '#111827' : '#ffffff')
+      setStatusBarColor(darkMode ? '#171817' : '#f7f6f2')
     }
   }, [darkMode])
 
@@ -114,23 +123,34 @@ export default function App() {
           </div>
         </div>
       )}
-      {/* 作品区（上方） */}
-      <main
-        className="px-4 sm:px-6 max-w-3xl mx-auto"
-        style={{ paddingBottom: 'calc(var(--composer-height, 12rem) + var(--safe-bottom))' }}
-        onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
-      >
-        {hasTasks ? <><WorkspaceBar /><TaskGrid /></> : <Inspiration />}
+      <main className="studio" key={tab}
+        onTouchStart={tab === 1 ? onTouchStart : undefined}
+        onTouchMove={tab === 1 ? onTouchMove : undefined}
+        onTouchEnd={tab === 1 ? onTouchEnd : undefined}>
+        {tab === 0 && <>
+          <Title kicker="CREATE" title="画面创作"/>
+          <CreatePanel submitting={submitting} setSubmitting={setSubmitting}/>
+          {latest && <button className="latest" onClick={() => go(1)}>
+            {latest.outputUrls[0] && <img src={latest.outputUrls[0]} alt=""/>}
+            <span>{latest.status === 'completed' ? '最近作品' : latest.status === 'failed' ? '生成失败' : '正在生成'}</span>
+            <span className="truncate">{latest.prompt || '参考图创作'}</span> →
+          </button>}
+          <Inspiration/>
+        </>}
+        {tab === 1 && <>
+          <Title kicker="GALLERY" title="我的作品"/>
+          {hasTasks ? <><WorkspaceBar/><TaskGrid/></> : <EmptyGallery create={create}/>}
+        </>}
+        {tab === 2 && <Materials create={create}/>}
+        {tab === 3 && <Profile/>}
       </main>
-
-      {/* 输入栏（底部固定） */}
-      <CreatePanel />
-
-      <DetailModal />
+      <Navigation tab={tab} go={go}/>
+      <DetailModal onReuse={create}/>
+      <PhotoLibraryModal onSelect={create}/>
       <Lightbox />
       <SettingsModal />
       <FetchTaskModal />
-      <PhotoLibraryModal />
+
       <StatsModal />
       <MaskEditor />
       <MaskHelpModal />

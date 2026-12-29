@@ -1,9 +1,13 @@
+import { ImagePlus, SlidersHorizontal, WandSparkles, Brush } from 'lucide-react'
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
+import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
+import { getProviderConfig } from '../types'
 import { useRef, useEffect, useState, useCallback } from 'react'
 import { useStore, submitTask, addImageFromFile } from '../store'
 import { isNative } from '../lib/platform'
 import ParamPanel from './ParamPanel'
 
-export default function CreatePanel() {
+export default function CreatePanel({ submitting, setSubmitting }: { submitting: boolean; setSubmitting: (v: boolean) => void }) {
   const prompt = useStore((s) => s.prompt)
   const setPrompt = useStore((s) => s.setPrompt)
   const inputImages = useStore((s) => s.inputImages)
@@ -17,19 +21,10 @@ export default function CreatePanel() {
   const showToast = useStore((s) => s.showToast)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const composer = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const panel = composer.current
-    if (!panel) return
-    const observer = new ResizeObserver(() => {
-      document.documentElement.style.setProperty('--composer-height', (panel.offsetHeight + 16) + 'px')
-    })
-    observer.observe(panel)
-    return () => observer.disconnect()
-  }, [])
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [showParams, setShowParams] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
+  useBodyScrollLock(showParams)
+  useCloseOnEscape(showParams, () => setShowParams(false))
   const dragCounter = useRef(0)
   const [isDragging, setIsDragging] = useState(false)
 
@@ -133,6 +128,7 @@ export default function CreatePanel() {
   }
 
   const doSubmit = async () => {
+    if (submitting) return
     if (!settings.apiKey) {
       setShowSettings(true)
       return
@@ -161,7 +157,7 @@ export default function CreatePanel() {
   // 参数摘要
   const ratioLabel = params.size === 'auto' ? '自动' : params.size
   const resLabel = params.resolution.toUpperCase()
-  const qualityLabel = params.quality === 'auto' ? '自动画质' : params.quality.toUpperCase()
+  const qualityLabel = {auto: '自动画质', low: '快速', medium: '均衡', high: '精细'}[params.quality]
   const fmtLabel = params.output_format.toUpperCase()
   const nLabel = params.n > 1 ? `${params.n} 张` : ''
 
@@ -180,12 +176,9 @@ export default function CreatePanel() {
         </div>
       )}
 
-      {/* 底部固定输入栏 */}
-      <div
-        ref={composer} className="fixed bottom-0 left-0 right-0 z-30 px-3"
-        style={{ paddingBottom: 'calc(0.75rem + var(--safe-bottom))' }}
-      >
-        <div className="max-w-3xl mx-auto bg-white/90 dark:bg-gray-900/90 backdrop-blur-2xl border border-gray-100 dark:border-gray-800 rounded-3xl shadow-[0_8px_40px_rgba(0,0,0,0.12)] p-3">
+      <div className="composer">
+        <div className="prompt-box">
+          <div className="composer-label"><b>画面描述</b><span>{prompt.length} 字</span></div>
           {/* 参考图 + 蒙版缩略 */}
           {(inputImages.length > 0 || maskImage) && (
             <div className="flex flex-wrap max-h-32 overflow-y-auto items-center gap-2 px-1 py-2">
@@ -231,7 +224,7 @@ export default function CreatePanel() {
           )}
 
           {/* 输入行 */}
-          <div className="flex items-end gap-2">
+          <div>
             <textarea
               id="prompt" aria-label="画面描述" ref={textareaRef}
               value={prompt}
@@ -242,79 +235,24 @@ export default function CreatePanel() {
                   doSubmit()
                 }
               }}
-              rows={1}
-              placeholder="描述你想要的画面…"
+              rows={3}
+              placeholder="写下主体、场景、光线和风格…"
               className="min-w-0 flex-1 px-2 py-2.5 bg-transparent text-[15px] leading-relaxed resize-none outline-none placeholder:text-gray-500 dark:placeholder:text-gray-400 max-h-[132px] overflow-y-auto"
             />
 
-            {/* 生成按钮 */}
-            <button
-              onClick={doSubmit}
-              disabled={submitting || !!(settings.apiKey && !canSubmit)}
-              className="flex items-center gap-1.5 px-4 py-3 rounded-2xl bg-[#cb451a] text-white text-sm font-semibold shadow-lg shadow-orange-500/25 hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none flex-shrink-0"
-            >
-              {submitting ? (
-                <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                </svg>
-              ) : (
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />
-                </svg>
-              )}
-              <span className="inline">{settings.apiKey ? '生成' : '去设置'}</span>
+          </div>
+          <div className="composer-tools">
+            <button onClick={pickImage} disabled={atImageLimit} title="添加参考图"><ImagePlus size={17}/>参考图</button>
+            {inputImages.length > 0 && getProviderConfig(settings)?.apiStyle !== 'grsai' &&
+              <button onClick={() => useStore.getState().setShowMaskEditor(true)}><Brush size={15}/>遮罩</button>}
+            <button title="生成参数" onClick={() => setShowParams(true)}>
+              <SlidersHorizontal size={16}/>{ratioLabel} · {resLabel}
             </button>
           </div>
-
-          {/* 工具行 */}
-          <div className="flex items-center gap-1.5 px-1 pt-2">
-            {/* 添加图片 */}
-            <button
-              onClick={pickImage}
-              className={`p-2 rounded-xl transition-colors ${
-                atImageLimit
-                  ? 'text-gray-300 cursor-not-allowed'
-                  : 'text-gray-400 hover:text-orange-500 hover:bg-orange-50 dark:hover:bg-gray-800'
-              }`}
-              title="添加参考图" style={{ minWidth: 44, minHeight: 44 }}
-            >
-              <svg className="w-[18px] h-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-              </svg>
-            </button>
-
-            {/* 参数摘要 */}
-            <button
-              onClick={() => setShowParams((v) => !v)}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs transition-colors ${
-                showParams
-                  ? 'bg-orange-50 text-orange-600 dark:bg-gray-800 dark:text-orange-400'
-                  : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'
-              }`}
-              title="生成参数" style={{ minHeight: 44, flexWrap: "wrap" }}
-            >
-              <span className="tabular-nums">{ratioLabel}</span>
-              <span className="opacity-30">·</span>
-              <span>{resLabel}</span>
-              <span className="opacity-30">·</span>
-              <span>{qualityLabel}</span>
-              <span className="opacity-30">·</span>
-              <span>{fmtLabel}</span>
-              {nLabel && (<><span className="opacity-30">·</span><span>{nLabel}</span></>)}
-              <svg
-                className="w-3 h-3 transition-transform duration-200"
-                style={{ transform: showParams ? 'rotate(180deg)' : '' }}
-                fill="none" stroke="currentColor" viewBox="0 0 24 24"
-              >
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="m6 9 6 6 6-6" />
-              </svg>
-            </button>
-
-            <div className="flex-1" />
-            <span className="text-[10px] text-gray-300 dark:text-gray-600 hidden sm:block">Ctrl+Enter 生成</span>
-          </div>
-
+          <button className="primary generate" onClick={doSubmit} disabled={submitting || !!(settings.apiKey && !canSubmit)}>
+            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? '生成图片' : '连接模型开始创作'}
+          </button>
+          <div className="summary">{qualityLabel}　·　{fmtLabel}　·　{nLabel || '1 张'}</div>
           <input
             ref={fileInputRef}
             type="file"
@@ -338,7 +276,7 @@ export default function CreatePanel() {
               <h3 className="text-sm font-semibold text-gray-800 dark:text-gray-100">生成参数</h3>
               <button
                 onClick={() => setShowParams(false)}
-                className="p-1 rounded-full text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                aria-label="关闭参数" className="p-1 rounded-full text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
               >
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -346,6 +284,7 @@ export default function CreatePanel() {
               </button>
             </div>
             <ParamPanel compact />
+            <button className="primary w-full mt-5" onClick={() => setShowParams(false)}>完成</button>
           </div>
         </div>
       )}

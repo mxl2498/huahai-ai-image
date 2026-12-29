@@ -1,4 +1,4 @@
-﻿import { useRef, useState, useEffect, useCallback } from 'react'
+import { useRef, useState, useEffect, useCallback } from 'react'
 import { useStore } from '../store'
 
 const BRUSH_SIZES = [10, 20, 40, 60, 100, 150, 200]
@@ -177,7 +177,7 @@ export default function MaskEditor() {
   const displayH = imgNatural.h * scale
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4">
+    <div className="mask-tools fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm animate-overlay-in" onClick={() => setShowMaskEditor(false)} />
       <div
         className="relative z-10 w-full max-w-5xl bg-gray-900 rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-modal-in"

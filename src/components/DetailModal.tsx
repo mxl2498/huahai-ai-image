@@ -1,11 +1,11 @@
-﻿import { useEffect, useState, useMemo, useRef, useCallback } from 'react'
+import { useEffect, useState, useMemo, useRef, useCallback } from 'react'
 import { useStore, reuseConfig, removeTask, upscaleImage, retryTask } from '../store'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { isNative } from '../lib/platform'
 import { downloadImage, hapticImpact, hapticNotification } from '../lib/native'
 
-export default function DetailModal() {
+export default function DetailModal({ onReuse }: { onReuse: () => void }) {
   const tasks = useStore((s) => s.tasks)
   const detailTaskId = useStore((s) => s.detailTaskId)
   const setDetailTaskId = useStore((s) => s.setDetailTaskId)
@@ -115,6 +115,7 @@ export default function DetailModal() {
 
   const handleReuse = () => {
     reuseConfig(task)
+    onReuse()
     setDetailTaskId(null)
   }
 
@@ -273,7 +274,7 @@ export default function DetailModal() {
           {/* 左上角参数标签 */}
           <div className="absolute top-3 left-3 flex flex-wrap gap-1">
             <span className="bg-black/40 text-white text-[10px] px-2 py-0.5 rounded-full backdrop-blur-sm">
-              {task.params.size} {task.params.resolution}
+              {task.params.size === 'auto' ? '自动' : task.params.size} · {task.params.resolution?.toUpperCase()}
             </span>
             {task.params.quality !== 'auto' && (
               <span className="bg-black/40 text-white text-[10px] px-2 py-0.5 rounded-full backdrop-blur-sm">

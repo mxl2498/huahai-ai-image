@@ -1,4 +1,4 @@
-﻿import { useStore } from '../store'
+import { useStore } from '../store'
 
 export default function Toast() {
   const toast = useStore((s) => s.toast)
@@ -6,9 +6,9 @@ export default function Toast() {
   if (!toast) return null
 
   const bgMap = {
-    info: 'bg-orange-500',
-    success: 'bg-green-500',
-    error: 'bg-red-500',
+    info: 'bg-[#292c28]',
+    success: 'bg-[#225743]',
+    error: 'bg-[#aa392b]',
   }
 
   const iconMap = {
@@ -30,12 +30,12 @@ export default function Toast() {
   }
 
   return (
-    <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[200] toast-enter">
+    <div role="status" className="fixed w-max max-w-[90vw] bottom-[calc(5rem+var(--safe-bottom))] left-1/2 -translate-x-1/2 z-[200] toast-enter">
       <div
         className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-white text-sm font-medium shadow-lg backdrop-blur-sm ${bgMap[toast.type]}`}
       >
         {iconMap[toast.type]}
-        <span>{toast.message}</span>
+        <span className="break-words min-w-0">{toast.message}</span>
         {toast.action && (
           <button
             onClick={(e) => {

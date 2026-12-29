@@ -23,7 +23,7 @@ function TaskTile({ task, onClick }: { task: TaskRecord; onClick: () => void }) 
   return (
     <button
       onClick={onClick}
-      className="group text-left rounded-2xl overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+      className="work-tile group text-left rounded-2xl overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
       style={{ breakInside: 'avoid' }}
     >
       <div className="relative bg-gray-100 dark:bg-gray-800 overflow-hidden aspect-square">
@@ -79,11 +79,9 @@ function TaskTile({ task, onClick }: { task: TaskRecord; onClick: () => void }) 
         )}
       </div>
 
-      {/* meta 行 */}
-      <div className="flex items-center gap-1.5 px-1 pt-1.5 pb-1 text-[10px] text-gray-400 dark:text-gray-500">
-        <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${failed ? 'bg-red-400' : running ? 'bg-orange-400' : 'bg-emerald-400'}`} />
-        <span className="truncate">{timeAgo(task.createdAt)}</span>
-        {task.prompt && <span className="truncate opacity-60">{task.prompt}</span>}
+      <div className="work-caption">
+        <b className="truncate">{task.prompt || '参考图创作'}</b>
+        <small>{timeAgo(task.createdAt)} · {task.params?.resolution?.toUpperCase()} · {count} 张</small>
       </div>
     </button>
   )
@@ -111,7 +109,7 @@ export default function TaskGrid() {
     }
     const q = searchQuery.trim().toLowerCase()
     return sorted.filter((t) => {
-      const okStatus = filterStatus === 'all' || t.status === filterStatus
+      const okStatus = filterStatus === 'all' || t.status === filterStatus || (filterStatus === 'in_progress' && t.status === 'submitted')
       if (!okStatus) return false
       if (!q) return true
       const prompt = (t.prompt || '').toLowerCase()

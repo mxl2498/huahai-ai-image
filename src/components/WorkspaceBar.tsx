@@ -47,20 +47,20 @@ export default function WorkspaceBar() {
       : null
 
   return (
-    <div className="flex items-center justify-between mb-4 mt-6">
+    <div className="flex items-center justify-between mb-4">
       <div className="flex items-baseline gap-2 min-w-0">
-        <h2 className="text-lg font-semibold text-gray-700 dark:text-gray-200">
-          {folderName ? folderName : '作品'}
+        <h2 className="text-sm truncate font-semibold text-gray-700 dark:text-gray-200">
+          {folderName || (searchQuery || filterStatus !== 'all' ? '已筛选' : '全部')}
         </h2>
         <span className="text-xs text-gray-500 dark:text-gray-400 tabular-nums">
           {tasks.length} 个任务{folderName && ' · 已筛选'} · 今日 {todayCount}
         </span>
       </div>
 
-      <div className="relative" ref={ref}>
+      <div className="relative shrink-0" ref={ref}>
         <button
           onClick={() => setOpen((v) => !v)}
-          className={`p-2 rounded-xl transition-colors ${
+          className={`flex items-center gap-2 px-3 py-2.5 text-xs rounded-xl border border-gray-200 transition-colors ${
             open || searchQuery || filterStatus !== 'all' || activeFolderId
               ? 'text-orange-500 bg-orange-50 dark:bg-gray-800'
               : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
@@ -69,7 +69,7 @@ export default function WorkspaceBar() {
         >
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M3 4.5h18l-7 8.5v6l-4 2v-8L3 4.5z" />
-          </svg>
+          </svg>搜索与筛选
         </button>
 
         {open && (

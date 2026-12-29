@@ -1,6 +1,6 @@
-import { useRef, useEffect, useCallback, useState } from 'react'
-import { useStore, submitTask, addImageFromFile } from '../store'
-import { DEFAULT_PARAMS, getProviderConfig } from '../types'
+import { useRef, useState } from 'react'
+import { useStore, addImageFromFile } from '../store'
+import { getProviderConfig } from '../types'
 import { isNative } from '../lib/platform'
 import Select from './Select'
 
@@ -31,8 +31,7 @@ function SizeInput({
     }
   }
 
-  const baseClass =
-    'px-3 py-1.5 rounded-xl border border-gray-200/60 bg-white/50 hover:bg-white text-xs transition-all duration-200 shadow-sm w-full'
+
 
   if (mode === 'custom') {
     return (
@@ -73,20 +72,16 @@ function SizeInput({
     )
   }
 
-  return (
-    <Select
-      value={PRESET_RATIOS.includes(value) ? value : 'auto'}
-      onChange={(v) => {
-        if (v === '__custom__') setMode('custom')
-        else onChange(v as string)
-      }}
-      options={[
-        ...PRESET_RATIOS.map((r) => ({ label: r === 'auto' ? '自动' : r, value: r })),
-        { label: '自定义像素', value: '__custom__' },
-      ]}
-      className={baseClass}
-    />
-  )
+  return <div className="ratios">
+    {PRESET_RATIOS.map(r => {
+      const [w,h] = r === 'auto' ? [1,1] : r.split(':').map(Number)
+      return <button key={r} aria-pressed={value === r} onClick={() => onChange(r)}>
+        <i style={{width: 19*w/Math.max(w,h),height:19*h/Math.max(w,h),borderStyle:r === 'auto' ? 'dashed' : 'solid'}}/>
+        {r === 'auto' ? '自动' : r}
+      </button>
+    })}
+    <button onClick={() => setMode('custom')}>自定义</button>
+  </div>
 }
 
 /** 参数标签行 */
@@ -123,23 +118,11 @@ export default function ParamPanel({ compact = false }: { compact?: boolean }) {
     return cfg ? !cfg.isAsync : false
   })()
 
-  const [nInput, setNInput] = useState(String(params.n))
+
   const fileInputRef = useRef<HTMLInputElement>(null)
   const maskFileInputRef = useRef<HTMLInputElement>(null)
 
   const atImageLimit = inputImages.length >= 16
-
-  useEffect(() => {
-    setNInput(String(params.n))
-  }, [params.n])
-
-  const commitN = useCallback(() => {
-    const nextValue = Number(nInput)
-    const normalizedValue =
-      nInput.trim() === '' ? DEFAULT_PARAMS.n : Number.isNaN(nextValue) ? params.n : nextValue
-    setNInput(String(normalizedValue))
-    setParams({ n: normalizedValue })
-  }, [nInput, params.n, setParams])
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
@@ -395,25 +378,12 @@ export default function ParamPanel({ compact = false }: { compact?: boolean }) {
 
       {/* 生成参数 */}
       <section className="space-y-3">
-        <h4 className="text-xs font-medium text-gray-500">生成参数</h4>
-
-        <ParamRow label="尺寸">
-          <SizeInput value={params.size} onChange={(val) => setParams({ size: val })} />
-        </ParamRow>
-
+        <h4 className="text-sm font-medium">画面比例</h4>
+        <SizeInput value={params.size} onChange={(val) => setParams({ size: val })} />
         <ParamRow label="分辨率">
-          <Select
-            value={params.resolution}
-            onChange={(val) => setParams({ resolution: val as any })}
-            options={[
-              { label: '1K (1024)', value: '1k' },
-              { label: '2K (2048)', value: '2k' },
-              { label: '4K (3840)', value: '4k' },
-            ]}
-            className={selectClass}
-          />
+          <div className="choices">{(['1k','2k','4k'] as const).map(resolution =>
+            <button key={resolution} aria-pressed={params.resolution === resolution} onClick={() => setParams({ resolution })}>{resolution.toUpperCase()}</button>)}</div>
         </ParamRow>
-
         <ParamRow label="质量">
           <Select
             value={params.quality}
@@ -442,15 +412,8 @@ export default function ParamPanel({ compact = false }: { compact?: boolean }) {
         </ParamRow>
 
         <ParamRow label="数量">
-          <input
-            value={nInput}
-            onChange={(e) => setNInput(e.target.value)}
-            onBlur={commitN}
-            type="number"
-            min={1}
-            max={4}
-            className="w-full px-3 py-1.5 rounded-xl border border-gray-200/60 bg-white/50 focus:outline-none text-xs transition-all duration-200 shadow-sm"
-          />
+          <div className="choices">{[1,2,3,4].map(n =>
+            <button key={n} aria-pressed={params.n === n} onClick={() => setParams({ n })}>{n} 张</button>)}</div>
         </ParamRow>
       </section>
     </div>

@@ -288,7 +288,7 @@ export default function Lightbox() {
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-[90] bg-black/80 backdrop-blur-sm flex items-center justify-center overflow-hidden select-none animate-fade-in"
+      className="viewer fixed inset-0 z-[90] bg-black/80 backdrop-blur-sm flex items-center justify-center overflow-hidden select-none animate-fade-in"
       onClick={handleBgClick}
     >
       {/* 关闭按钮 */}
