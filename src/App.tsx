@@ -41,6 +41,7 @@ export default function App() {
   const darkMode = useStore((s) => s.darkMode)
   const refreshTasks = useCallback(async () => {
     await initStore()
+    resumeInProgressTasks(true)
     showToast('已刷新', 'success')
   }, [showToast])
   const { pullDistance, refreshing, onTouchStart, onTouchMove, onTouchEnd } = usePullToRefresh(refreshTasks)
@@ -62,7 +63,7 @@ export default function App() {
     const cleanupNet = onNetworkChange((connected) => {
       setOffline(!connected)
       if (!connected) showToast('网络已断开', 'error')
-      else showToast('网络已恢复', 'success')
+      else { showToast('网络已恢复', 'success'); resumeInProgressTasks(true) }
     })
     // APP 回到前台时恢复中断的任务
     const cleanupApp = onAppStateChange(({ isActive }) => {

@@ -45,3 +45,35 @@ test('GRSAI retries status lookup without resubmitting', async t => {
   await assert.rejects(api.submitGenerationSync({...settings, provider:'grsai'}, 'test', params), /job-42.*401/)
   assert.deepEqual(calls, ['POST','GET','GET'])
 })
+
+test('OpenAI preserves order, MIME types and mask across multipart uploads', async t => {
+  const first = 'data:image/png;base64,YQ=='
+  const second = 'data:image/jpeg;base64,Yg=='
+  const send = t.mock.method(globalThis, 'fetch', async () => Response.json({data:[{b64_json:'Yw=='}]}))
+  for (const inputs of [[first,second],[first]]) {
+    await api.submitGenerationSync({...settings,provider:'pangyu'},'test',params,inputs,first)
+    const [url,init]=send.mock.calls.at(-1).arguments
+    assert.match(url,/images\/edits$/)
+    const files=init.body.getAll(inputs.length===1?'image':'image[]')
+    assert.deepEqual(await Promise.all(files.map(f=>f.text())),inputs.length===1?['a']:['a','b'])
+    assert.equal(await init.body.get('mask').text(),'a')
+    if(inputs.length===2) assert.equal(files[1].type,'image/jpeg')
+  }
+})
+test('GRSAI sends independent images and persists the task ID before polling',async t=>{
+  const inputs=['data:image/png;base64,YQ==','data:image/jpeg;base64,Yg==']
+  const saved=[]
+  t.mock.method(globalThis,'setTimeout',(cb,ms)=>{if(ms===3000)queueMicrotask(cb)})
+  const send=t.mock.method(globalThis,'fetch',async (url,init)=>{
+    if(init.method==='POST'){
+      assert.deepEqual(JSON.parse(init.body).images,inputs)
+      return Response.json({id:'remote',status:'running'})
+    }
+    assert.deepEqual(saved,['remote'])
+    return new Response(null,{status:403})
+  })
+  const track={save:async id=>{saved.push(id)}}
+  await assert.rejects(api.submitGenerationSync({...settings,provider:'grsai'},'test',params,inputs,undefined,track),/403/)
+  await assert.rejects(api.submitGenerationSync({...settings,provider:'grsai'},'test',params,inputs,undefined,{...track,id:'remote'}),/403/)
+  assert.equal(send.mock.calls.filter(c=>c.arguments[1].method==='POST').length,1)
+})

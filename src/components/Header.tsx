@@ -1,4 +1,6 @@
-﻿import { Aperture, Images, Layers3, CircleUserRound, ChevronDown, Moon, Sun } from 'lucide-react'
+import { useState } from 'react'
+import QuickModel from './QuickModel'
+import { Aperture, Images, Layers3, CircleUserRound, ChevronDown, Moon, Sun } from 'lucide-react'
 import { useStore } from '../store'
 import { getProviderConfig } from '../types'
 
@@ -20,15 +22,15 @@ export default function Header() {
   const settings = useStore(s => s.settings)
   const dark = useStore(s => s.darkMode)
   const toggle = useStore(s => s.toggleDark)
-  const open = useStore(s => s.setShowSettings)
+  const [quick,open] = useState(false)
   const provider = getProviderConfig(settings)
-  return <header className="studio-head"><div>
+  return <><header className="studio-head"><div>
     <strong><img src="/logo.png" alt=""/>花海 <small>AI</small></strong>
-    <button title="设置" aria-label="设置" className="model" onClick={() => open(true)}>
+    <button title="切换模型" aria-label="切换模型" className="model" onClick={() => open(true)}>
       <i className={settings.apiKey ? 'online' : ''}/>
       <span className="truncate">{settings.apiKey ? settings.model || provider?.label || '选择模型' : '连接模型'}</span>
       <ChevronDown size={14}/>
     </button>
     <button className="theme" aria-label={dark ? '浅色模式' : '深色模式'} onClick={toggle}>{dark ? <Sun size={19}/> : <Moon size={19}/>}</button>
-  </div></header>
+  </div></header>{quick && <QuickModel close={() => open(false)}/>}</>
 }

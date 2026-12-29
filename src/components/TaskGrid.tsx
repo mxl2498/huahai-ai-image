@@ -81,6 +81,7 @@ function TaskTile({ task, onClick }: { task: TaskRecord; onClick: () => void }) 
 
       <div className="work-caption">
         <b className="truncate">{task.prompt || '参考图创作'}</b>
+        {task.job && <small className="truncate">{task.provider} · {task.job.model}</small>}
         <small>{timeAgo(task.createdAt)} · {task.params?.resolution?.toUpperCase()} · {count} 张</small>
       </div>
     </button>
@@ -118,7 +119,7 @@ export default function TaskGrid() {
   }, [tasks, searchQuery, filterStatus, activeFolderId, folders])
 
   const openTask = (task: TaskRecord) => {
-    if (task.outputUrls.length > 0) {
+    if (task.status === 'completed' && task.outputUrls.length > 0) {
       setLightboxImageUrl(task.outputUrls[0], task.outputUrls, task.id)
     } else {
       // 无图任务（进行中/失败）打开详情

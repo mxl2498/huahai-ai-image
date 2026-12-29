@@ -35,7 +35,7 @@ export async function uploadImage(
     let errorMsg = `上传失败：HTTP ${response.status}`
     try {
       const errJson = await response.json()
-      if (errJson.error?.message) errorMsg = errJson.error.message
+      if (errJson.error?.message) errorMsg = `HTTP ${response.status} ${errJson.error.message}`
     } catch {
       /* ignore */
     }
@@ -95,7 +95,7 @@ export async function submitGeneration(
     body.mask_url = maskUrl
   }
 
-  const response = await fetch(`${normalizeBaseUrl(settings.baseUrl)}/v1/images/generations`, {
+  const response = await submitOnce(`${normalizeBaseUrl(settings.baseUrl)}/v1/images/generations`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${settings.apiKey}`,
@@ -103,7 +103,7 @@ export async function submitGeneration(
       'Cache-Control': 'no-store',
     },
     body: JSON.stringify(body),
-  })
+  }, (settings.timeout || 300) * 1000)
 
   if (!response.ok) {
     let errorMsg = `HTTP ${response.status}`
@@ -111,7 +111,7 @@ export async function submitGeneration(
     try {
       const errJson = await response.json()
       if (errJson.error?.message) {
-        errorMsg = errJson.error.message
+        errorMsg = `HTTP ${response.status} ${errJson.error.message}`
       } else {
         errorBody = JSON.stringify(errJson)
       }
@@ -120,7 +120,7 @@ export async function submitGeneration(
     }
     if (!errorMsg.startsWith('HTTP') && errorBody) {
       const clean = errorBody.trim()
-      if (clean.length > 0 && clean.length < 200) errorMsg = clean
+      if (clean.length > 0 && clean.length < 200) errorMsg = `HTTP ${response.status} ${clean}`
     }
     console.error('[submitGeneration] error', { status: response.status, statusText: response.statusText, errorMsg })
     throw new Error(errorMsg)
@@ -148,9 +148,10 @@ export async function queryTask(
   taskId: string,
 ): Promise<TaskQueryResponse['data']> {
   const response = await fetch(
-    `${normalizeBaseUrl(settings.baseUrl)}/v1/tasks/${taskId}?language=zh`,
+    `${normalizeBaseUrl(settings.baseUrl)}/v1/tasks/${encodeURIComponent(taskId)}?language=zh`,
     {
       method: 'GET',
+      signal: AbortSignal.timeout(30000),
       headers: {
         Authorization: `Bearer ${settings.apiKey}`,
         'Cache-Control': 'no-store',
@@ -162,7 +163,7 @@ export async function queryTask(
     let errorMsg = `HTTP ${response.status}`
     try {
       const errJson = await response.json()
-      if (errJson.error?.message) errorMsg = errJson.error.message
+      if (errJson.error?.message) errorMsg = `HTTP ${response.status} ${errJson.error.message}`
     } catch {
       /* ignore */
     }
@@ -272,12 +273,12 @@ async function parseSyncResponse(
       // 尝试解析 JSON 错误消息
       try {
         const errJson = JSON.parse(errorBody)
-        if (errJson.error?.message) errorMsg = errJson.error.message
+        if (errJson.error?.message) errorMsg = `HTTP ${response.status} ${errJson.error.message}`
       } catch {
         // 非 JSON 响应（如 DM-Fox 的纯文本错误）→ 直接用响应体作为错误信息
         const clean = errorBody.trim()
         if (clean && clean.length > 0 && clean.length < 200) {
-          errorMsg = clean
+          errorMsg = `HTTP ${response.status} ${clean}`
         }
       }
     } catch {
@@ -342,21 +343,22 @@ async function submitOnce(url: string, init: RequestInit, timeoutMs: number): Pr
  * - apiStyle=grsai：走 GRSAI 专属接口 POST /v1/api/generate
  * - apiStyle=openai（默认）：OpenAI 兼容
  *   - 文生图：POST /v1/images/generations（JSON body）
- *   - 图生图：POST /v1/images/edits（multipart/form-data，首张参考图 + 可选遮罩）
+ *   - 图生图：POST /v1/images/edits（multipart/form-data，独立参考图 + 可选遮罩）
  */
 export async function submitGenerationSync(
   settings: AppSettings,
   prompt: string,
   params: TaskParams,
-  /** 输入图片的 base64 data URL 列表（首张用于 edits，多余忽略） */
+  /** 输入图片的 base64 data URL 列表（按选择顺序提交） */
   inputImageDataUrls?: string[],
   /** 遮罩图 data URL（仅 edits 模式有效） */
   maskDataUrl?: string,
+  tracking?: Tracking,
 ): Promise<import('../types').SyncGenerationResult> {
   // GRSAI 专属接口
   const cfg = getProviderConfig({ provider: settings.provider, customProviders: settings.customProviders })
   if (cfg?.apiStyle === 'grsai') {
-    return generateGrsai(settings, prompt, params, inputImageDataUrls)
+    return generateGrsai(settings, prompt, params, inputImageDataUrls, tracking)
   }
 
   const mimeMap: Record<string, string> = {
@@ -374,8 +376,8 @@ export async function submitGenerationSync(
   }
 
   const hasInput = inputImageDataUrls && inputImageDataUrls.length > 0
-  // 同步请求超时：600s（比用户设置的 timeout 更宽松，避免代理层超时中断）
-  const timeoutMs = 600_000
+
+  const timeoutMs = (settings.timeout || 300) * 1000
 
   // Capacitor 环境下没有 Vite proxy，需要直连
   const isCapacitor = !!(window as any).Capacitor?.isNativePlatform?.()
@@ -387,9 +389,11 @@ export async function submitGenerationSync(
     // 路径 A — 图生图：POST /v1/images/edits（multipart/form-data）
     const apiUrl = syncUrl('images/edits')
     const formData = new FormData()
-    const imageBlob = dataUrlToBlob(inputImageDataUrls[0])
-    console.log('[submitGenerationSync:edits]', { apiUrl, imageSize: imageBlob.size, imageType: imageBlob.type, hasMask: !!maskDataUrl, timeoutMs })
-    formData.append('image', imageBlob, 'input.png')
+    inputImageDataUrls.forEach((url, index) => {
+      const blob = dataUrlToBlob(url)
+      const ext = blob.type.split('/')[1] || 'png'
+      formData.append(inputImageDataUrls.length > 1 ? 'image[]' : 'image', blob, `input-${index+1}.${ext}`)
+    })
     formData.append('prompt', prompt.trim())
     formData.append('model', settings.model)
     formData.append('n', String(params.n || 1))
@@ -461,7 +465,7 @@ export async function queryBalance(settings: AppSettings): Promise<import('../ty
     let errorMsg = `HTTP ${response.status}`
     try {
       const errJson = await response.json()
-      if (errJson.error?.message) errorMsg = errJson.error.message
+      if (errJson.error?.message) errorMsg = `HTTP ${response.status} ${errJson.error.message}`
     } catch {
       /* ignore */
     }
@@ -475,7 +479,7 @@ export async function queryBalance(settings: AppSettings): Promise<import('../ty
  * 将远程图片 URL 转为 data URL（用于本地预览）
  */
 export async function fetchImageAsDataUrl(url: string): Promise<string> {
-  const response = await fetch(url, { cache: 'no-store' })
+  const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(90000) })
   if (!response.ok) {
     throw new Error(`图片下载失败：HTTP ${response.status}`)
   }
@@ -502,6 +506,7 @@ export interface ModelsResult {
 export async function fetchModels(settings: AppSettings): Promise<ModelsResult> {
   const base = normalizeBaseUrl(settings.baseUrl)
   const response = await fetch(`${base}/v1/models`, {
+    signal: AbortSignal.timeout(20000),
     method: 'GET',
     headers: {
       Authorization: `Bearer ${settings.apiKey}`,
@@ -513,7 +518,7 @@ export async function fetchModels(settings: AppSettings): Promise<ModelsResult> 
     let errorMsg = `获取模型列表失败：HTTP ${response.status}`
     try {
       const errJson = await response.json()
-      if (errJson.error?.message) errorMsg = errJson.error.message
+      if (errJson.error?.message) errorMsg = `HTTP ${response.status} ${errJson.error.message}`
     } catch {
       /* ignore */
     }
@@ -560,11 +565,17 @@ interface GrsaiResult {
  * 参数：model / prompt / images[]（base64 或 url）/ aspectRatio（比例或像素值）/ replyType（json|stream|async）
  * replyType=json 同步返回最终结果；若返回 running 则轮询 /v1/api/result?id= 查询
  */
+interface Tracking {
+  id?: string
+  save: (id: string, progress?: number) => Promise<void>
+}
+
 export async function generateGrsai(
   settings: AppSettings,
   prompt: string,
   params: TaskParams,
   inputImageDataUrls?: string[],
+  tracking?: Tracking,
 ): Promise<import('../types').SyncGenerationResult> {
   const base = normalizeBaseUrl(settings.baseUrl)
 
@@ -580,43 +591,34 @@ export async function generateGrsai(
     prompt: prompt.trim(),
     images: inputImageDataUrls || [],
     aspectRatio,
-    replyType: 'json',
-  }
-
-  console.log('[generateGrsai]', { url: `${base}/v1/api/generate`, model: settings.model, aspectRatio, images: (inputImageDataUrls || []).length })
-
-  const res = await submitOnce(`${base}/v1/api/generate`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${settings.apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  }, (settings.timeout || 300) * 1000)
-
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`
-    try {
-      const j = await res.json()
-      msg = j?.error?.message || j?.error || JSON.stringify(j).slice(0, 200)
-    } catch { /* ignore */ }
-    throw new Error(msg)
+    replyType: tracking ? 'async' : 'json',
   }
 
   let j: GrsaiResult
-  try {
-    j = (await res.json()) as GrsaiResult
-  } catch {
-    throw new Error('接口返回无法解析')
+  if (tracking?.id) {
+    j = { status: 'running', id: tracking.id }
+  } else {
+    const res = await submitOnce(`${base}/v1/api/generate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${settings.apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }, (settings.timeout || 300) * 1000)
+    if (!res.ok) {
+      const error = await res.json().catch(() => null)
+      throw new Error('HTTP ' + res.status + ' ' + (error?.error?.message || error?.message || ''))
+    }
+    j = await res.json()
+    if (j.id && tracking) await tracking.save(j.id)
   }
 
   // 异步（running）：轮询查询接口
-  if (j.status === 'running' && j.id) {
+  if (j.id && !['succeeded','failed','violation'].includes(j.status || '') && !j.results?.length) {
     const deadline = Date.now() + (settings.timeout || 300) * 1000
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 3000))
       const q = await fetch(`${base}/v1/api/result?id=${encodeURIComponent(j.id!)}`, {
         headers: { Authorization: `Bearer ${settings.apiKey}` },
+        signal: AbortSignal.timeout(Math.max(1,Math.min(30000,deadline-Date.now()))),
       }).catch(() => null)
       if (!q || q.status === 429 || q.status >= 500) continue
       if (!q.ok) throw new Error(`查询任务 ${j.id} 失败（HTTP ${q.status}）`)
@@ -626,7 +628,7 @@ export async function generateGrsai(
       if (qj.status === 'failed' || qj.status === 'violation') {
         throw new Error(qj.error || '生成失败')
       }
-      console.log('[generateGrsai] polling:', qj.status, qj.progress ?? '')
+      if (qj.progress != null) await tracking?.save(j.id!, Number(qj.progress))
     }
     if (j.status !== 'succeeded') throw new Error(`任务超时（${settings.timeout}秒）`)
   }

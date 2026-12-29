@@ -42,7 +42,7 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
  * 获取当前供应商的完整配置（默认项 + 用户自定义项合并）
  */
 export function getProviderConfig(settings: { provider: string; customProviders?: ProviderConfig[] }): ProviderConfig | undefined {
-  const all = [...DEFAULT_PROVIDERS, ...(settings.customProviders || [])]
+  const all = getAllProviders(settings.customProviders)
   return all.find((p) => p.key === settings.provider)
 }
 
@@ -61,6 +61,8 @@ export interface AppSettings {
   apiKey: string
   /** 各供应商独立保存的 API Key（key → provider key） */
   providerKeys: Record<string, string>
+  providerModels?: Record<string,string>
+  multiMode?: "native" | "collage"
   /** 用户自定义/修改过的供应商 */
   customProviders: ProviderConfig[]
   model: string
@@ -75,7 +77,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: '',
   providerKeys: {},
   customProviders: [],
-  model: '',
+  model: 'gpt-image-2',
   timeout: 300,
   updateRepo: 'mxl2498/huahai-ai-image',
 }
@@ -132,6 +134,16 @@ export interface PhotoLibraryImage {
 export type TaskStatus = 'submitted' | 'in_progress' | 'completed' | 'failed'
 
 export interface TaskRecord {
+  job?: {
+    model: string
+    baseUrl: string
+    mode: 'async' | 'grsai' | 'openai'
+    inputs: InputImage[]
+    mask?: string
+    collage: boolean
+    timeout: number
+  }
+  uncertain?: boolean
   id: string
   remoteTaskId?: string
   prompt: string

@@ -17,6 +17,8 @@ export default function WorkspaceBar() {
   const ref = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
+  const waiting = tasks.filter(t => t.status === 'submitted').length
+  const generating = tasks.filter(t => t.status === 'in_progress').length
   const todayCount = useMemo(() => {
     const start = new Date()
     start.setHours(0, 0, 0, 0)
@@ -53,7 +55,7 @@ export default function WorkspaceBar() {
           {folderName || (searchQuery || filterStatus !== 'all' ? '已筛选' : '全部')}
         </h2>
         <span className="text-xs text-gray-500 dark:text-gray-400 tabular-nums">
-          {tasks.length} 个任务{folderName && ' · 已筛选'} · 今日 {todayCount}
+          {generating + waiting ? `${generating} 生成 · ${waiting} 排队` : `${tasks.length} 个任务 · 今日 ${todayCount}`}
         </span>
       </div>
 

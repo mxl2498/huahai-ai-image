@@ -1,3 +1,4 @@
+import { explainError } from '../lib/errors'
 import { useEffect, useState, useCallback } from 'react'
 import { normalizeBaseUrl, fetchModels } from '../lib/api'
 import { useStore, clearAllData } from '../store'
@@ -68,7 +69,7 @@ export default function SettingsModal() {
         showToast('GRSAI 未开放模型列表接口，默认 gpt-image-2，其他模型请手动输入', 'info')
       } else {
         setModels([])
-        setModelsError(err instanceof Error ? err.message : '获取失败')
+        setModelsError(explainError(err))
       }
     } finally {
       setModelsLoading(false)
@@ -82,7 +83,7 @@ export default function SettingsModal() {
       apiKey: nextDraft.apiKey,
       providerKeys: nextDraft.providerKeys || {},
       customProviders: nextDraft.customProviders || [],
-      model: nextDraft.model.trim() || DEFAULT_SETTINGS.model,
+      model: nextDraft.model.trim(),
       timeout: Number(nextDraft.timeout) || DEFAULT_SETTINGS.timeout,
       updateRepo: (nextDraft.updateRepo || '').trim(),
     }
@@ -139,14 +140,14 @@ export default function SettingsModal() {
     if (!cfg) return
     // 保存当前 key
     const keys = { ...(draft.providerKeys || {}) }
-    if (draft.apiKey) keys[draft.provider] = draft.apiKey
+    keys[draft.provider] = draft.apiKey
     commitSettings({
       ...draft,
       provider: key,
       providerKeys: keys,
       apiKey: keys[key] || '',
       baseUrl: cfg.baseUrl,
-      model: cfg.model,
+      model: draft.providerModels?.[key] || cfg.model,
     })
     setShowProviderPicker(false)
     setModels([])
@@ -164,7 +165,8 @@ export default function SettingsModal() {
       provider: cfg.key,
       baseUrl: normalizeBaseUrl(cfg.baseUrl),
       model: cfg.model,
-      apiKey: (draft.providerKeys || {})[cfg.key] || draft.apiKey || '',
+      apiKey: providers.find(p => p.key === cfg.key)?.baseUrl === cfg.baseUrl ? (draft.providerKeys[cfg.key] || '') : '',
+      providerKeys: {...draft.providerKeys, [draft.provider]:draft.apiKey},
     }
     setEditing(null)
     setIsNew(false)

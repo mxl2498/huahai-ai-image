@@ -241,6 +241,10 @@ export default function CreatePanel({ submitting, setSubmitting }: { submitting:
             />
 
           </div>
+          {inputImages.length > 1 && <div className="choices mb-3">
+            <button aria-pressed={settings.multiMode !== 'collage'} onClick={() => useStore.getState().setSettings({multiMode:'native'})}>独立多图 · {inputImages.length}</button>
+            <button aria-pressed={settings.multiMode === 'collage'} onClick={() => useStore.getState().setSettings({multiMode:'collage'})}>兼容拼图</button>
+          </div>}
           <div className="composer-tools">
             <button onClick={pickImage} disabled={atImageLimit} title="添加参考图"><ImagePlus size={17}/>参考图</button>
             {inputImages.length > 0 && getProviderConfig(settings)?.apiStyle !== 'grsai' &&

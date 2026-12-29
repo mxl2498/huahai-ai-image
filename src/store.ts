@@ -1,11 +1,12 @@
+import { Capacitor, registerPlugin } from '@capacitor/core'
+import { explainError } from './lib/errors'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AppSettings, TaskParams, InputImage, TaskRecord, PhotoLibraryImage, Folder } from './types'
 import { DEFAULT_SETTINGS, DEFAULT_PARAMS, getProviderConfig } from './types'
-import { submitGeneration, submitGenerationSync, queryTask, batchQueryTasks, uploadImage, fetchImageAsDataUrl, compressImage } from './lib/api'
+import { submitGeneration, submitGenerationSync, queryTask, uploadImage, fetchImageAsDataUrl, compressImage } from './lib/api'
 import { hapticImpact, hapticNotification } from './lib/native'
 import { notifyTaskComplete } from './lib/native'
-import { normalizeImageSize } from './lib/size'
 import { saveTasks, loadTasks, clearTasks, clearAllIndexedDB, migrateFromLocalStorage, saveCacheMap, loadCacheMap } from './lib/imageStore'
 import { saveThumbCache, loadThumbCache } from './lib/imageStore'
 import { compositeImages } from './lib/composite'
@@ -519,23 +520,22 @@ export const useStore = create<AppState>()(
       setSettings: (s) =>
         set((st) => {
           const next = { ...st.settings, ...s }
-          // 切换供应商时自动更新 baseUrl 和 model，并独立保存/恢复 API Key
-          if (s.provider && s.provider !== st.settings.provider) {
-            const cfg = getProviderConfig({ provider: s.provider, customProviders: next.customProviders })
-
-            // 把当前 apiKey 存回旧供应商
-            const keys = { ...(st.settings.providerKeys || {}) }
-            if (st.settings.apiKey) keys[st.settings.provider] = st.settings.apiKey
-            next.providerKeys = keys
-
-            // 恢复新供应商上次保存的 Key（没有则清空，避免混用）
-            next.apiKey = keys[s.provider] || ''
-
-            if (cfg) {
-              next.baseUrl = cfg.baseUrl
-              next.model = cfg.model
-            }
+          const old = st.settings
+          const keys = { ...(s.providerKeys ?? old.providerKeys) }
+          const models = { ...old.providerModels }
+          if (next.provider !== old.provider) {
+            if (!s.providerKeys) keys[old.provider] = old.apiKey
+            models[old.provider] = old.model
+            const cfg = getProviderConfig(next)
+            next.baseUrl = s.baseUrl ?? cfg?.baseUrl ?? ''
+            next.apiKey = s.apiKey ?? keys[next.provider] ?? ''
+            next.model = s.model ?? models[next.provider] ?? cfg?.model ?? ''
           }
+          if (next.baseUrl !== old.baseUrl && next.provider === old.provider && s.apiKey === undefined) next.apiKey = ''
+          keys[next.provider] = next.apiKey
+          models[next.provider] = next.model
+          next.providerKeys = keys
+          next.providerModels = models
           return { settings: next }
         }),
 
@@ -719,6 +719,7 @@ function genId(): string {
 
 /** 从 File 对象添加输入图片 */
 export async function addImageFromFile(file: File): Promise<string> {
+  if (useStore.getState().inputImages.length >= 16) throw new Error('最多添加 16 张参考图')
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result as string)
@@ -811,475 +812,229 @@ export function clearExpiredPhotos() {
 }
 
 /** 提交新任务（自动根据供应商选择同步/异步模式） */
-export async function submitTask() {
-  const { settings, prompt, inputImages, params, tasks, setTasks, showToast } =
-    useStore.getState()
-  hapticImpact('medium')
-
-  if (!settings.apiKey) {
-    showToast('请先在设置中配置 API Key', 'error')
-    useStore.getState().setShowSettings(true)
-    return
-  }
-
-  if (!settings.model.trim()) {
-    showToast('请先在设置中选择模型（拉取或手动输入）', 'error')
-    useStore.getState().setShowSettings(true)
-    return
-  }
-
-  if (!prompt.trim() && !inputImages.length) {
-    showToast('请输入提示词或添加参考图', 'error')
-    return
-  }
-
-  const cfg = getProviderConfig({ provider: settings.provider, customProviders: settings.customProviders })
-
-  // 同步模式：直接调用并立即获取结果
-  if (cfg && !cfg.isAsync) {
-    const taskId = genId()
-    const createdAt = Date.now()
-
-    // 先创建一个运行中的任务
-    const task: TaskRecord = {
-      id: taskId,
-      prompt: prompt.trim(),
-      params: { ...params },
-      inputImageIds: inputImages.map((i) => i.id),
-      inputRemoteUrls: [],
-      outputUrls: [],
-      status: 'in_progress',
-      error: null,
-      progress: 0,
-      createdAt,
-      finishedAt: null,
-      elapsed: null,
-      provider: settings.provider,
-    }
-    setTasks([task, ...tasks])
-    saveTasks([task, ...tasks].slice(0, 1000)).catch(() => {})
-
-    // DM-Fox 图生图：多张参考图合成一张拼图，通过 /v1/images/edits 提交
-    // 遮罩图需提前检查，有遮罩时合成图必须用 PNG（alpha 通道兼容）
-    const maskDataUrl = useStore.getState().maskImage?.dataUrl
-    let inputDataUrls: string[] | undefined
-    let compositeInputUrl: string | undefined
-    if (inputImages.length > 0) {
-      // 压缩大图后再提交
-      const urls = await Promise.all(inputImages.map((i) => compressImage(i.dataUrl)))
-      if (urls.length > 1) {
-        try {
-          const compositeFormat = maskDataUrl ? 'png' : params.output_format
-          compositeInputUrl = await compositeImages(urls, compositeFormat)
-          inputDataUrls = [compositeInputUrl]
-        } catch {
-          inputDataUrls = [urls[0]] // 合成失败 fallback
-        }
-      } else {
-        inputDataUrls = urls
-      }
-    }
-
-    try {
-      const result = await submitGenerationSync(settings, task.prompt, task.params, inputDataUrls, maskDataUrl)
-
-      const finishedAt = Date.now()
-      updateTaskInStore(taskId, {
-        outputUrls: [...result.images],
-        compositeInputUrl,
-        revisedPrompt: result.revisedPrompt,
-        usage: result.usage,
-        status: 'completed',
-        progress: 100,
-        finishedAt,
-        elapsed: finishedAt - createdAt,
-      })
-      showToast(`生成完成，共 ${result.images.length} 张图片`, 'success')
-    } catch (err) {
-      const baseMsg = err instanceof Error ? err.message : String(err)
-      const envHint = import.meta.env.DEV ? ' [dev]' : ` [production]`
-      updateTaskInStore(taskId, {
-        status: 'failed',
-        error: `${baseMsg}${envHint}`,
-        finishedAt: Date.now(),
-        elapsed: Date.now() - createdAt,
-      })
-      useStore.getState().setDetailTaskId(taskId)
-    }
-    return
-  }
-
-  // APIMart: 异步模式
-  const taskId = genId()
-  const task: TaskRecord = {
-    id: taskId,
-    prompt: prompt.trim(),
-    params: { ...params },
-    inputImageIds: inputImages.map((i) => i.id),
-    inputRemoteUrls: [],
-    outputUrls: [],
-    status: 'submitted',
-    error: null,
-    progress: 0,
-    createdAt: Date.now(),
-    finishedAt: null,
-    elapsed: null,
-    provider: settings.provider,
-  }
-
-  const newTasks = [task, ...tasks]
-  setTasks(newTasks)
-  saveTasks(newTasks.slice(0, 1000)).catch(() => {})
-
-  executeTask(taskId).catch((err) => {
-    showToast(`任务失败：${err.message}`, 'error')
+const running = new Set<string>()
+const concurrency = 2
+const snapshot = () => useStore.getState().tasks.slice(0,1000)
+const taskById = (id: string) => useStore.getState().tasks.find(t => t.id === id)
+const active = (t: TaskRecord) => t.status === 'submitted' || t.status === 'in_progress'
+let initialized: Promise<void> | undefined
+const service = registerPlugin<{ setActive(options: { active: boolean }): Promise<void> }>('GenerationService')
+let serviceActive = false
+function background(enabled: boolean) {
+  if (!Capacitor.isNativePlatform() || serviceActive === enabled) return
+  serviceActive = enabled
+  service.setActive({active:enabled}).catch(() => {
+    serviceActive = false
+    if (enabled) useStore.getState().showToast('后台服务不可用，请保持应用打开', 'info')
   })
 }
 
-async function executeTask(taskId: string) {
-  const { settings, tasks, setTasks, showToast } = useStore.getState()
-  const task = tasks.find((t) => t.id === taskId)
-  if (!task) return
-
-  try {
-    updateTaskInStore(taskId, { status: 'in_progress' })
-
-    // 1. 如果有输入图片，先上传到服务端获取 URL（优先从图片库和已有缓存获取）
-    const remoteUrls: string[] = []
-    const inputImages = useStore.getState().inputImages
-    const photoLibrary = useStore.getState().photoLibrary
-
-    for (const imgId of task.inputImageIds) {
-      const img = inputImages.find((i) => i.id === imgId)
-
-      // 已有 remoteUrl 直接复用
-      if (img?.remoteUrl) {
-        remoteUrls.push(img.remoteUrl)
-        continue
-      }
-
-      // 检查图片库中是否有已上传的 URL
-      const libImg = photoLibrary.find(
-        (p) => p.id === imgId || (img?.dataUrl && p.dataUrl === img.dataUrl),
-      )
-      if (libImg?.remoteUrl) {
-        remoteUrls.push(libImg.remoteUrl)
-        // 同时也更新 inputImages 的缓存
-        if (img) {
-          useStore.getState().setInputImages(
-            inputImages.map((i) => (i.id === imgId ? { ...i, remoteUrl: libImg.remoteUrl } : i)),
-          )
-        }
-        continue
-      }
-
-      // 新图片需要上传（先压缩大图）
-      if (img?.dataUrl) {
-        try {
-          const compressed = await compressImage(img.dataUrl)
-          const resp = await fetch(compressed)
-          const blob = await resp.blob()
-          const url = await uploadImage(settings, blob, `input-${imgId.slice(0, 8)}.png`)
-          remoteUrls.push(url)
-          useStore.getState().setInputImages(
-            inputImages.map((i) => (i.id === imgId ? { ...i, remoteUrl: url } : i)),
-          )
-        } catch (err: any) {
-          throw new Error(`图片上传失败：${err.message}`)
-        }
-      }
-    }
-
-    updateTaskInStore(taskId, { inputRemoteUrls: remoteUrls })
-
-    // 1.5 如果有遮罩图，上传到服务端
-    let maskUrl: string | undefined
-    const maskImage = useStore.getState().maskImage
-    if (maskImage) {
-      if (maskImage.remoteUrl) {
-        maskUrl = maskImage.remoteUrl
-      } else if (maskImage.dataUrl) {
-        try {
-          const resp = await fetch(maskImage.dataUrl)
-          const blob = await resp.blob()
-          maskUrl = await uploadImage(settings, blob, `mask-${maskImage.id.slice(0, 8)}.png`)
-          useStore.getState().setMaskImage({ ...maskImage, remoteUrl: maskUrl })
-        } catch (err: any) {
-          throw new Error(`遮罩图上传失败：${err.message}`)
-        }
-      }
-    }
-
-    // 2. 提交生成任务
-    const remoteTaskId = await submitGeneration(settings, task.prompt, task.params, remoteUrls, maskUrl)
-    updateTaskInStore(taskId, { remoteTaskId })
-
-    // 3. 轮询任务状态（API 建议首次延迟 10~20 秒，之后每 3~5 秒一次）
-    const firstDelay = 15000
-    const pollInterval = 3000
-    const maxAttempts = Math.max(1, Math.ceil(((settings.timeout * 1000) - firstDelay) / pollInterval))
-    await new Promise((r) => setTimeout(r, Math.min(firstDelay, settings.timeout * 1000)))
-    let attempts = 0
-    let networkErrors = 0
-
-    while (attempts < maxAttempts) {
-      attempts++
-
-      try {
-        const data = await queryTask(settings, remoteTaskId)
-        networkErrors = 0
-
-        if (!data) {
-          await new Promise((r) => setTimeout(r, pollInterval))
-          continue
-        }
-
-        updateTaskInStore(taskId, { progress: data.progress ?? 0 })
-
-        if (data.status === 'completed') {
-          const imageUrls: string[] = []
-          if (data.result?.images) {
-            for (const img of data.result.images) {
-              if (img.url && img.url.length > 0) {
-                imageUrls.push(...img.url)
-              }
-            }
-          }
-
-          updateTaskInStore(taskId, {
-            status: 'completed',
-            outputUrls: imageUrls,
-            progress: 100,
-            finishedAt: Date.now(),
-            elapsed: data.actual_time ? data.actual_time * 1000 : Date.now() - task.createdAt,
-          })
-
-          // 后台时发送系统通知
-          if (document.hidden) {
-            notifyTaskComplete('花海Ai生图', `生成完成，共 ${imageUrls.length} 张图片`, Date.now() % 100000)
-          }
-          showToast(`生成完成，共 ${imageUrls.length} 张图片`, 'success')
-          return
-        }
-
-        if (data.status === 'failed') {
-          throw new Error(data.fail_reason || data.error?.message || '生成失败')
-        }
-      } catch (err) {
-        if (isNetworkError(err)) {
-          networkErrors++
-          if (networkErrors >= 5) throw new Error('网络连接失败，请检查网络')
-          await new Promise((r) => setTimeout(r, pollInterval))
-          continue
-        }
-        throw err
-      }
-
-      await new Promise((r) => setTimeout(r, pollInterval))
-    }
-
-    throw new Error(`任务超时（${settings.timeout}秒）`)
-  } catch (err) {
-    updateTaskInStore(taskId, {
-      status: 'failed',
-      error: err instanceof Error ? err.message : String(err),
-      finishedAt: Date.now(),
-      elapsed: Date.now() - task.createdAt,
-    })
-    useStore.getState().setDetailTaskId(taskId)
-  }
-}
-
-/** 重试失败的任务 */
-export async function retryTask(taskId: string) {
-  const { tasks, settings, showToast } = useStore.getState()
-  const task = tasks.find((t) => t.id === taskId)
-  if (!task || task.status !== 'failed') return
-
-  hapticImpact('medium')
-
-  // 将任务状态重置为 in_progress，保留原始 createdAt（保持时间线一致）
-  updateTaskInStore(taskId, {
-    status: 'in_progress',
-    error: null,
-    progress: 0,
-    finishedAt: null,
-    elapsed: null,
-  })
-
-  const cfg = getProviderConfig({ provider: settings.provider, customProviders: settings.customProviders })
-
-  if (cfg && !cfg.isAsync) {
-    // 同步模式（网络错误重试 3 次）
-    try {
-      const { inputImages, maskImage } = useStore.getState()
-      let inputDataUrls: string[] | undefined
-      let compositeInputUrl: string | undefined
-      if (task.inputImageIds?.length) {
-        const matched = inputImages
-          .filter((img) => task.inputImageIds!.includes(img.id))
-          .map((img) => img.dataUrl)
-        if (matched.length > 0) {
-          // 压缩大图后再提交
-          const urls = await Promise.all(matched.map((u) => compressImage(u)))
-          if (urls.length > 1) {
-            try {
-              const compositeFormat = maskImage?.dataUrl ? 'png' : task.params.output_format
-              compositeInputUrl = await compositeImages(urls, compositeFormat)
-              inputDataUrls = [compositeInputUrl]
-            } catch {
-              inputDataUrls = [urls[0]]
-            }
-          } else {
-            inputDataUrls = urls
-          }
-        }
-      }
-      // 使用当前 store 中的遮罩图
-      const maskDataUrl = maskImage?.dataUrl
-
-      const result = await submitGenerationSync(settings, task.prompt, task.params, inputDataUrls, maskDataUrl)
-      updateTaskInStore(taskId, {
-        status: 'completed',
-        outputUrls: result.images,
-        compositeInputUrl,
-        revisedPrompt: result.revisedPrompt,
-        usage: result.usage,
-        progress: 100,
-        finishedAt: Date.now(),
-        elapsed: Date.now() - task.createdAt,
-      })
-      showToast('重试成功', 'success')
-    } catch (err) {
-      updateTaskInStore(taskId, {
-        status: 'failed',
-        error: err instanceof Error ? err.message : String(err),
-        finishedAt: Date.now(),
-        elapsed: Date.now() - task.createdAt,
-      })
-    }
-    return
-  }
-
-  // APIMart 异步模式：复用已上传的参考图 URL
-  try {
-    // 收集已上传的参考图 URL（优先使用任务记录的 inputRemoteUrls）
-    const remoteUrls = [...(task.inputRemoteUrls || [])]
-    // 如果之前图片未上传成功（remoteUrls 为空但 task 有 inputImageIds），尝试重新上传
-    if (remoteUrls.length === 0 && task.inputImageIds.length > 0) {
-      const retryInputImages = useStore.getState().inputImages
-      const retryPhotoLibrary = useStore.getState().photoLibrary
-      for (const imgId of task.inputImageIds) {
-        const img = retryInputImages.find((i) => i.id === imgId)
-        if (img?.remoteUrl) { remoteUrls.push(img.remoteUrl); continue }
-        const libImg = retryPhotoLibrary.find((p) => p.id === imgId || (img?.dataUrl && p.dataUrl === img.dataUrl))
-        if (libImg?.remoteUrl) { remoteUrls.push(libImg.remoteUrl); continue }
-        if (img?.dataUrl) {
-          try {
-            const compressed = await compressImage(img.dataUrl)
-            const resp = await fetch(compressed)
-            const blob = await resp.blob()
-            const url = await uploadImage(settings, blob, `retry-${imgId.slice(0, 8)}.png`)
-            remoteUrls.push(url)
-          } catch { /* 上传失败不阻塞重试 */ }
-        }
-      }
-    }
-    // 还需要检查当前 store 中的 maskImage（如有也上传）
-    let maskUrl: string | undefined
-    const maskImage = useStore.getState().maskImage
-    if (maskImage) {
-      if (maskImage.remoteUrl) {
-        maskUrl = maskImage.remoteUrl
-      } else if (maskImage.dataUrl) {
-        try {
-          const resp = await fetch(maskImage.dataUrl)
-          const blob = await resp.blob()
-          maskUrl = await uploadImage(settings, blob, `mask-${maskImage.id.slice(0, 8)}.png`)
-          useStore.getState().setMaskImage({ ...maskImage, remoteUrl: maskUrl })
-        } catch {
-          /* 遮罩上传失败不阻塞主流程 */
-        }
-      }
-    }
-
-    const remoteTaskId = await submitGeneration(settings, task.prompt, task.params, remoteUrls, maskUrl)
-    updateTaskInStore(taskId, { remoteTaskId })
-
-    // 轮询任务状态
-    const firstDelay = 15000
-    const pollInterval = 3000
-    const maxAttempts = Math.max(1, Math.ceil(((settings.timeout * 1000) - firstDelay) / pollInterval))
-    await new Promise((r) => setTimeout(r, Math.min(firstDelay, settings.timeout * 1000)))
-    let attempts = 0
-    let networkErrors = 0
-
-    while (attempts < maxAttempts) {
-      attempts++
-      try {
-        const data = await queryTask(settings, remoteTaskId)
-        networkErrors = 0
-
-        if (!data) {
-          await new Promise((r) => setTimeout(r, pollInterval))
-          continue
-        }
-
-        updateTaskInStore(taskId, { progress: data.progress ?? 0 })
-
-        if (data.status === 'completed') {
-          const imageUrls: string[] = []
-          if (data.result?.images) {
-            for (const img of data.result.images) {
-              if (img.url && img.url.length > 0) imageUrls.push(...img.url)
-            }
-          }
-          updateTaskInStore(taskId, {
-            status: 'completed',
-            outputUrls: imageUrls,
-            progress: 100,
-            finishedAt: Date.now(),
-            elapsed: data.actual_time ? data.actual_time * 1000 : Date.now() - task.createdAt,
-          })
-          showToast('重试成功', 'success')
-          return
-        }
-
-        if (data.status === 'failed') throw new Error(data.fail_reason || data.error?.message || '生成失败')
-      } catch (err) {
-        if (isNetworkError(err)) {
-          networkErrors++
-          if (networkErrors >= 5) throw new Error('网络连接失败，请检查网络')
-          await new Promise((r) => setTimeout(r, pollInterval))
-          continue
-        }
-        throw err
-      }
-
-      await new Promise((r) => setTimeout(r, pollInterval))
-    }
-    throw new Error(`任务超时（${settings.timeout}秒）`)
-  } catch (err) {
-    updateTaskInStore(taskId, {
-      status: 'failed',
-      error: err instanceof Error ? err.message : String(err),
-      finishedAt: Date.now(),
-      elapsed: Date.now() - task.createdAt,
-    })
-  }
-}
-
-function updateTaskInStore(taskId: string, patch: Partial<TaskRecord>) {
+function patch(id: string, changes: Partial<TaskRecord>) {
   const { tasks, setTasks } = useStore.getState()
-  const updated = tasks.map((t) => (t.id === taskId ? { ...t, ...patch } : t))
-  setTasks(updated)
+  setTasks(tasks.map(t => t.id === id ? {...t,...changes} : t))
+}
 
-  // 持久化到 IndexedDB（无配额限制）
-  const newTask = updated.find((t) => t.id === taskId)
-  if (newTask) {
-    saveTasks(updated.slice(0, 1000)).catch(() => {})
+async function persistQueue() {
+  try { await saveTasks(snapshot()) }
+  catch { throw new Error('任务保存失败，请检查设备可用空间') }
+}
+
+function jobSettings(t: TaskRecord) {
+  const current = useStore.getState().settings
+  const provider = t.provider || current.provider
+  const cfg = getProviderConfig({provider,customProviders:current.customProviders})
+  const baseUrl = provider === current.provider ? current.baseUrl : cfg?.baseUrl
+  const apiKey = provider === current.provider ? current.apiKey : current.providerKeys[provider]
+  const mode = cfg?.isAsync ? 'async' : cfg?.apiStyle || 'openai'
+  if (!cfg || !baseUrl || (t.job && (t.job.baseUrl !== baseUrl || t.job.mode !== mode)))
+    throw new Error('原供应商地址或接口类型已变化，请恢复原配置')
+  if (!apiKey) throw new Error('请先配置原供应商的密钥')
+  return {...current,provider,baseUrl,apiKey,model:t.job?.model || current.model,timeout:t.job?.timeout || current.timeout}
+}
+
+export async function submitTask() {
+  await initStore()
+  const { settings, prompt, params, inputImages, maskImage, tasks, setTasks, showToast, setShowSettings } = useStore.getState()
+  const cfg = getProviderConfig(settings)
+  if (!cfg || !settings.apiKey.trim() || !settings.model.trim()) {
+    setShowSettings(true)
+    return showToast('请先配置供应商、密钥和模型','error')
+  }
+  if (!prompt.trim() && !inputImages.length) return showToast('请输入提示词或添加参考图','error')
+  if (tasks.slice(999).some(active)) return showToast('队列已满，请等待任务完成','error')
+  if (maskImage && inputImages.length > 1 && settings.multiMode === 'collage') return showToast('遮罩对应第一张参考图，请选择独立多图','error')
+  if (maskImage && (!inputImages.length || cfg.apiStyle === 'grsai')) return showToast('当前模式无法使用遮罩，请清除遮罩或切换供应商','error')
+  const job: NonNullable<TaskRecord['job']> = {
+    model:settings.model, baseUrl:settings.baseUrl, timeout:settings.timeout,
+    mode:cfg.isAsync ? 'async' : cfg.apiStyle || 'openai',
+    inputs:inputImages.map(img => ({...img})), mask:maskImage?.dataUrl, collage:settings.multiMode === 'collage',
+  }
+  const task: TaskRecord = {
+    id:genId(), provider:settings.provider, job, prompt:prompt.trim(), params:{...params},
+    inputImageIds:inputImages.map(i => i.id), inputRemoteUrls:[], outputUrls:[],
+    status:'submitted', error:null, progress:0, createdAt:Date.now(), finishedAt:null, elapsed:null,
+  }
+  setTasks([task,...tasks])
+  hapticImpact('medium')
+  try {
+    await persistQueue()
+    showToast(navigator.onLine ? '已加入生成队列' : '已排队，联网后继续','info')
+    pump()
+  } catch (err) {
+    patch(task.id,{status:'failed',error:explainError(err)})
+    showToast(explainError(err),'error')
   }
 }
+
+const pause = (ms:number) => new Promise(resolve => setTimeout(resolve,ms))
+async function run(t:TaskRecord) {
+  const id = t.id
+  const started = Date.now()
+  let sent = false
+  try {
+    const settings = jobSettings(t)
+    const cfg = getProviderConfig(settings)!
+    const job = t.job
+    if (!job && !t.remoteTaskId) throw new Error('旧任务未保存参考图，请复用配置并重新添加图片')
+    const check = () => {
+      const current = taskById(id)
+      if (!current || !active(current)) throw new Error('任务已移除')
+    }
+    const save = async (remoteTaskId:string, progress?:number) => {
+      check()
+      const current = taskById(id)!
+      patch(id,{remoteTaskId, progress:Number.isFinite(progress) ? Math.min(99,Math.max(0,Number(progress))) : current.progress})
+      if (current.remoteTaskId !== remoteTaskId) await persistQueue()
+    }
+    let inputs:string[] = []
+    let compositeInputUrl:string|undefined
+    if (!t.remoteTaskId && job) {
+      for (const img of job.inputs) {
+        check()
+        inputs.push(job.mask ? img.dataUrl : await compressImage(img.dataUrl))
+      }
+      if (job.collage && inputs.length > 1) {
+        compositeInputUrl = await compositeImages(inputs,job.mask ? 'png' : t.params.output_format)
+        inputs = [compositeInputUrl]
+      }
+    }
+    // Commit the in-flight marker before the only paid POST.
+    const mark = async () => {
+      check()
+      patch(id,{status:'in_progress'})
+      await persistQueue()
+      check()
+      sent = true
+    }
+    let result: Partial<TaskRecord> = {}
+    if (cfg.isAsync) {
+      let remote = t.remoteTaskId
+      if (!remote) {
+        const upload = async (url:string, name:string) => uploadImage(settings,await (await fetch(url)).blob(),name)
+        const urls:string[] = []
+        for (const [index,url] of inputs.entries()) urls.push(await upload(url,'input-'+index+'.png'))
+        const mask = job?.mask ? await upload(job.mask,'mask.png') : undefined
+        patch(id,{inputRemoteUrls:urls})
+        await mark()
+        remote = await submitGeneration(settings,t.prompt,t.params,urls,mask)
+        await save(remote)
+      } else patch(id,{status:'in_progress'})
+      const deadline = Date.now() + (settings.timeout || 300)*1000
+      while (Date.now() < deadline) {
+        check()
+        let data
+        try { data = await queryTask(settings,remote) }
+        catch (err) {
+          if (!isNetworkError(err) && !/HTTP (429|5\d\d)/.test(String(err))) throw err
+        }
+        if (data?.status === 'failed') throw new Error(data.fail_reason || data.error?.message || '生成失败')
+        if (data?.status === 'completed') {
+          result.outputUrls = data.result?.images?.flatMap(img => img.url || []) || []
+          if (!result.outputUrls.length) throw new Error('接口未返回图片')
+          break
+        }
+        if (data) await save(remote,data.progress)
+        await pause(3000)
+      }
+      if (!result.outputUrls) throw new Error('任务查询超时')
+    } else {
+      if (t.remoteTaskId && cfg.apiStyle !== 'grsai') throw new Error('此供应商不支持查询原任务')
+      if (!t.remoteTaskId) await mark()
+      else patch(id,{status:'in_progress'})
+      const output = await submitGenerationSync(settings,t.prompt,t.params,inputs,job?.mask,{id:t.remoteTaskId,save})
+      result = {outputUrls:output.images,usage:output.usage,revisedPrompt:output.revisedPrompt}
+    }
+    check()
+    patch(id,{...result,compositeInputUrl,status:'completed',progress:100,finishedAt:Date.now(),elapsed:Date.now()-started})
+    const msg = '生成完成，共 '+result.outputUrls!.length+' 张图片'
+    useStore.getState().showToast(msg,'success')
+    if (document.hidden) notifyTaskComplete('花海 AI',msg,Date.now()%100000)
+  } catch (err) {
+    if (!taskById(id)) return
+    const uncertain = sent && !taskById(id)?.remoteTaskId && !/HTTP 4(?!08)/.test(String(err))
+    const error = explainError(err) + (uncertain ? '。可能已计费，请先核实再重新生成。' : '')
+    patch(id,{status:'failed',error,uncertain,finishedAt:Date.now(),elapsed:Date.now()-started})
+    useStore.getState().showToast(error,'error')
+  } finally {
+    if (taskById(id)) await persistQueue().catch(e => useStore.getState().showToast(explainError(e),'error'))
+  }
+}
+
+function pump() {
+  if (navigator.onLine !== false) {
+    for (const t of [...useStore.getState().tasks].reverse()) {
+      if (running.size >= concurrency) break
+      if (!active(t) || running.has(t.id) || (t.status === 'in_progress' && !t.remoteTaskId)) continue
+      running.add(t.id)
+      background(true)
+      void run(t).finally(() => { running.delete(t.id); pump() })
+    }
+  }
+  if (!running.size) background(false)
+}
+
+export async function retryTask(id:string) {
+  const t = taskById(id)
+  if (!t || active(t) || running.has(id)) return
+  const state = useStore.getState()
+  if (!t.job && !t.remoteTaskId) {
+    reuseConfig(t)
+    state.showToast('旧任务请在创作页确认参考图后重新生成','info')
+    return
+  }
+  const enqueue = () => {
+    if (!taskById(id) || running.has(id)) return
+    patch(id,{status:'submitted',progress:0,error:null,finishedAt:null,elapsed:null,uncertain:false,outputUrls:[]})
+    void persistQueue().then(pump).catch(err => patch(id,{status:'failed',error:explainError(err)}))
+  }
+  if (t.remoteTaskId && t.status === 'failed') enqueue()
+  else state.setConfirmDialog({title:'重新生成',message:'将按原配置提交新的计费请求，请确认原任务的扣费情况。',action:() => {
+    patch(id,{remoteTaskId:undefined})
+    enqueue()
+  }})
+}
+
+export function resumeInProgressTasks(_fromBackground = false) {
+  if (initialized) void initialized.then(() => { if (running.size) background(true); pump() })
+}
+
+export function initStore() {
+  if (!initialized) initialized = (async () => {
+    await Promise.all([initRemoteImageCache(), initThumbCache()])
+    const tasks = await restoreTasks()
+    for (const t of tasks) {
+      if (active(t) && !t.remoteTaskId && (t.status === 'in_progress' || !t.job)) {
+        Object.assign(t,{status:'failed',uncertain:true,finishedAt:Date.now(),error:'上次请求中断，无法确认是否已计费。请核对供应商记录，未自动重发。'})
+      }
+    }
+    useStore.getState().setTasks(tasks)
+    clearExpiredPhotos()
+    if (tasks.some(t => t.uncertain)) await persistQueue().catch(() => {})
+    pump()
+  })()
+  return initialized
+}
+
 
 /** 从 IndexedDB 恢复任务（首次运行时从 localStorage 迁移） */
 export async function restoreTasks(): Promise<TaskRecord[]> {
@@ -1295,77 +1050,13 @@ export async function restoreTasks(): Promise<TaskRecord[]> {
   return []
 }
 
-/** 恢复中断的 in_progress 任务 */
-export function resumeInProgressTasks(fromBackground = false) {
-  const { tasks, showToast } = useStore.getState()
-
-  // 判断供应商是否为异步模式（未知供应商按异步处理）
-  const isAsyncProvider = (p?: string) => {
-    const st = useStore.getState()
-    const cfg = p ? getProviderConfig({ provider: p, customProviders: st.settings.customProviders }) : undefined
-    return cfg ? cfg.isAsync : true
-  }
-
-  // 有 remoteTaskId 的任务（不限供应商）：恢复轮询
-  const pendingTasks = tasks.filter(
-    (t) => (t.status === 'in_progress' || t.status === 'submitted') && t.remoteTaskId,
-  )
-
-  // 同步任务：仅在冷启动时标记为失败
-  // 后台恢复时不处理 —— Capacitor 原生 HTTP 层在后台继续运行，Promise 仍会 resolve
-  const stuckSyncTasks = tasks.filter(
-    (t) => t.status === 'in_progress' && !t.remoteTaskId && !isAsyncProvider(t.provider),
-  )
-
-  // 异步任务：被中断在图片上传或提交阶段，需要重新执行
-  const restartAsyncTasks = tasks.filter(
-    (t) => (t.status === 'submitted' || t.status === 'in_progress') && !t.remoteTaskId && isAsyncProvider(t.provider),
-  )
-
-  if (!fromBackground && stuckSyncTasks.length > 0) {
-    for (const t of stuckSyncTasks) {
-      updateTaskInStore(t.id, {
-        status: 'failed',
-        error: 'APP 被中断，请重试',
-        finishedAt: Date.now(),
-      })
-    }
-    showToast(
-      `${stuckSyncTasks.length} 个同步任务被中断`,
-      'error',
-      stuckSyncTasks.length === 1
-        ? { label: '重试', onClick: () => retryTask(stuckSyncTasks[0].id) }
-        : undefined,
-    )
-  }
-
-  // 异步任务恢复（含已提交需轮询 + 被中断需重新执行的）
-  const resumeAll = [...pendingTasks, ...restartAsyncTasks]
-  if (resumeAll.length > 0) {
-    showToast(`正在恢复 ${resumeAll.length} 个任务...`, 'info')
-    for (const t of resumeAll) {
-      executeTask(t.id).catch(() => {})
-    }
-  }
-}
-
-/** 初始化 store */
-export async function initStore() {
-  // 先加载缓存再设置任务，保证 TaskCard 渲染时缓存已就绪
-  await Promise.all([initRemoteImageCache(), initThumbCache()])
-  const tasks = await restoreTasks()
-  useStore.getState().setTasks(tasks)
-  // 强制刷新一次，确保任何缓存竞争条件被覆盖
-  useStore.getState().setTasks([...useStore.getState().tasks])
-  clearExpiredPhotos()
-
-  // 恢复中断的任务
-  resumeInProgressTasks()
-}
-
 /** 复用任务配置 */
 export function reuseConfig(task: TaskRecord) {
   const { setPrompt, setParams, showToast } = useStore.getState()
+  if (task.job) {
+    useStore.getState().setInputImages(task.job.inputs)
+    useStore.getState().setMaskImage(task.job.mask ? {id:genId(),dataUrl:task.job.mask} : null)
+  }
   setPrompt(task.prompt)
   setParams(task.params)
   showToast('已复用配置到输入框', 'success')
@@ -1375,6 +1066,7 @@ export function reuseConfig(task: TaskRecord) {
 export function removeTask(taskId: string) {
   const { tasks, setTasks, folders, setFolders, showToast } = useStore.getState()
   const deleted = tasks.find((t) => t.id === taskId)
+  if (deleted && active(deleted)) return showToast('请等待任务结束后再删除','info')
   const remaining = tasks.filter((t) => t.id !== taskId)
   setTasks(remaining)
   saveTasks(remaining.slice(0, 1000)).catch(() => {})
@@ -1459,6 +1151,7 @@ export function moveTasksToFolder(taskIds: string[], folderId: string) {
 
 /** 清空所有数据 */
 export async function clearAllData() {
+  if (useStore.getState().tasks.some(active)) return useStore.getState().showToast('请等待任务结束后再清空数据','info')
   // 清空 IndexedDB（任务、远程图片缓存、缩略图缓存全部删除）
   await clearAllIndexedDB().catch(() => {})
   // 清空 localStorage（Zustand 持久化：设置、图片库、文件夹）
@@ -1533,7 +1226,7 @@ export async function upscaleImage(
 
 /** 从服务端拉取远程任务（通过 task_id 查询）并存入本地 */
 export async function fetchRemoteTask(remoteTaskId: string) {
-  const { settings, tasks, setTasks, showToast } = useStore.getState()
+  const { settings, setTasks, showToast } = useStore.getState()
 
   if (!settings.apiKey) {
     showToast('请先在设置中配置 API Key', 'error')
@@ -1547,18 +1240,37 @@ export async function fetchRemoteTask(remoteTaskId: string) {
   }
 
   try {
+    const cfg = getProviderConfig(settings)
+    if (cfg?.apiStyle === 'grsai') {
+      const id = remoteTaskId.trim()
+      const tasks = useStore.getState().tasks
+      const existing = tasks.find(t => t.remoteTaskId === id && t.provider === settings.provider)
+      if (existing) {
+        if (existing.status === 'failed') await retryTask(existing.id)
+        else showToast('该任务已在作品中','info')
+        return
+      }
+      setTasks([{id:genId(),remoteTaskId:id,provider:settings.provider,prompt:'远程找回',params:{...DEFAULT_PARAMS},
+        job:{mode:'grsai',model:settings.model,baseUrl:settings.baseUrl,inputs:[],collage:false,timeout:settings.timeout},
+        inputImageIds:[],inputRemoteUrls:[],outputUrls:[],status:'submitted',error:null,progress:0,
+        createdAt:Date.now(),finishedAt:null,elapsed:null},...tasks])
+      await persistQueue()
+      pump()
+      showToast('正在查询原任务','info')
+      return
+    }
     const data = await queryTask(settings, remoteTaskId.trim())
     if (!data) {
       showToast('未找到该任务或查询失败', 'error')
       return
     }
 
-    // 检查是否已存在
-    const existing = tasks.find((t) => t.remoteTaskId === remoteTaskId.trim())
+    const tasks = useStore.getState().tasks
+    const existing = tasks.find((t) => t.remoteTaskId === remoteTaskId.trim() && t.provider === settings.provider)
     if (existing) {
       // 更新已有任务
       const updated = tasks.map((t) =>
-        t.remoteTaskId === remoteTaskId.trim()
+        t.remoteTaskId === remoteTaskId.trim() && t.provider === settings.provider
           ? {
               ...t,
               status: mapRemoteStatus(data.status),
@@ -1578,7 +1290,8 @@ export async function fetchRemoteTask(remoteTaskId: string) {
 
     // 创建新任务记录
     const newTask: TaskRecord = {
-      id: 'remote-' + remoteTaskId.trim().slice(-16),
+      id: genId(),
+      provider:settings.provider,
       remoteTaskId: remoteTaskId.trim(),
       prompt: '(远程拉取的任务)',
       params: { ...DEFAULT_PARAMS },
@@ -1599,7 +1312,7 @@ export async function fetchRemoteTask(remoteTaskId: string) {
 
     showToast('任务已拉取', 'success')
   } catch (err) {
-    showToast(`拉取失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    showToast(`拉取失败：${explainError(err)}`, 'error')
   }
 }
 

@@ -16,3 +16,6 @@ tsconfig.tsbuildinfo
 .DS_Store
 Thumbs.db
 apk-output/
+
+*.keystore
+*.jks
