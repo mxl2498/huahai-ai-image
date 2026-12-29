@@ -190,7 +190,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
           <details><summary>查看前序要求</summary>{[...(parent?.history || []),parent?.prompt].map((v,i)=><p key={i}>{i+1}. {v}</p>)}</details>
         </div>}
         <div className="prompt-box">
-          <div className="composer-label"><b>画面描述</b><button title="生成参数" onClick={()=>setShowParams(true)}><SlidersHorizontal size={14}/>{qualityLabel} · {fmtLabel}</button><button aria-label="展开描述" onClick={()=>expand(true)}><Expand size={16}/></button></div>
+          <div className="composer-label"><button className="model" aria-label="切换模型" onClick={()=>showModel(true)}><i className={settings.apiKey?"online":""}/><span className="truncate">{settings.model||"选择模型"}</span>⌄</button><button title="生成参数" onClick={()=>setShowParams(true)}><SlidersHorizontal size={14}/>{qualityLabel} · {fmtLabel}</button><button aria-label="展开描述" onClick={()=>expand(true)}><Expand size={16}/></button></div>
           {/* 参考图 + 蒙版缩略 */}
           {(inputImages.length > 0 || maskImage) && (
             <div className="reference-strip flex overflow-x-auto items-center gap-3 px-1 py-2">
@@ -270,16 +270,16 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
           {excluding && <div className="negative"><input aria-label="排除内容" placeholder="例如：水印、多余文字、杂乱背景" value={params.exclude||''} onChange={e=>setParams({exclude:e.target.value})}/><button onClick={()=>{setParams({exclude:''});exclude(false)}}>清除</button></div>}
           </div>
           <div className="fast-controls">
-            <button onClick={()=>showModel(true)}><small>模型</small><b>{settings.model||'选择模型'}</b></button>
+
             <button onClick={()=>setShowParams(true)}><small>比例</small><b>{ratioLabel}</b></button>
             <label>分辨率<select aria-label="分辨率" value={params.resolution} onChange={e=>setParams({resolution:e.target.value as typeof params.resolution})}>
               {['1k','2k','4k'].map(v=><option key={v} value={v}>{v.toUpperCase()}</option>)}</select></label>
             <label>张数<select aria-label="张数" value={params.n} onChange={e=>setParams({n:+e.target.value})}>
               {[1,2,3,4].map(n=><option key={n} value={n}>{n} 张</option>)}</select></label>
-          </div>
           <button className="primary generate" onClick={doSubmit} disabled={submitting || !!(settings.apiKey && !canSubmit)}>
-            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? (editingId?'生成修改版':params.n>1?`生成 ${params.n} 张图片`:'生成图片') : '连接模型开始创作'}
+            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? (editingId?'生成修改版':params.n>1?`生成 ${params.n} 张`:'生成图片') : '连接模型'}
           </button>
+          </div>
 
           <input
             ref={fileInputRef}
