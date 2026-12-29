@@ -1,0 +1,31 @@
+﻿import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { build } from 'esbuild'
+
+const { outputFiles } = await build({
+  entryPoints: ['src/lib/api.ts'], bundle: true, format: 'esm', write: false,
+  define: { 'import.meta.env.DEV': 'false' },
+})
+const api = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
+const params = { size: 'auto', resolution: '1k', n: 1 }
+const settings = { baseUrl: 'https://example.invalid', model: 'test', timeout: 1 }
+globalThis.window = {}
+for (const provider of ['pangyu', 'grsai']) {
+  test(provider + ' does not replay a disconnected paid request', async t => {
+    const send = t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('offline') })
+    await assert.rejects(api.submitGenerationSync({...settings, provider}, 'test', params), /连接中断/)
+    assert.equal(send.mock.callCount(), 1)
+  })
+}
+test('OpenAI inline image', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({data:[{b64_json:'YWJj'}]}))
+  const result = await api.submitGenerationSync({...settings, provider:'pangyu'}, 'test', params)
+  assert.deepEqual(result.images, ['data:image/png;base64,YWJj'])
+})
+test('reject error pages and empty downloads', async t => {
+  for (const response of [new Response('missing',{status:404}), new Response('<html>'), new Response(null)]) {
+    const send = t.mock.method(globalThis, 'fetch', async () => response)
+    await assert.rejects(api.fetchImageAsDataUrl('https://example.invalid/image'), /下载/)
+    send.mock.restore()
+  }
+})

@@ -311,15 +311,7 @@ async function parseSyncResponse(
       continue
     }
     if (item.url && /^https?:\/\//i.test(item.url)) {
-      const resp = await fetch(item.url, { cache: 'no-store' })
-      const blob = await resp.blob()
-      const dataUrl = await new Promise<string>((res, rej) => {
-        const reader = new FileReader()
-        reader.onload = () => res(reader.result as string)
-        reader.onerror = rej
-        reader.readAsDataURL(blob)
-      })
-      images.push(dataUrl)
+      images.push(await fetchImageAsDataUrl(item.url))
     }
   }
 
@@ -330,72 +322,18 @@ async function parseSyncResponse(
   return { images, revisedPrompt, usage: payload.usage }
 }
 
-/**
- * 带超时和自动重试的 fetch（网络错误最多重试 3 次，指数退避）
- * 有 AbortController → 服务端能感知客户端断开，避免代理层 502
- */
-async function fetchWithRetry(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
-): Promise<Response> {
-  const maxAttempts = 3
-  let lastErr: unknown
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
-
-    try {
-      const response = await fetch(url, {
-        ...init,
-        signal: controller.signal,
-      })
-      // 记录非 OK 响应用于诊断
-      if (!response.ok) {
-        console.warn('[fetchWithRetry] non-OK response', { url, status: response.status, statusText: response.statusText, attempt })
-      }
-      return response
-    } catch (err) {
-      lastErr = err
-      // 只有网络错误才重试，HTTP 错误不重试
-      if (err instanceof TypeError || (err instanceof DOMException && err.name === 'AbortError')) {
-        if (attempt < maxAttempts) {
-          const delay = Math.min(1000 * Math.pow(2, attempt), 10000) // 2s → 4s → 8s
-          await new Promise((r) => setTimeout(r, delay))
-          continue
-        }
-      }
-      throw err
-    } finally {
-      clearTimeout(timer)
-    }
+// 服务端可能已接受计费请求，即使客户端没有收到响应也不能自动重发。
+async function submitOnce(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } catch (err) {
+    const reason = controller.signal.aborted ? '请求超时' : '连接中断'
+    throw new Error(reason + '，请先在供应商平台确认是否已生成，再决定是否重试。')
+  } finally {
+    clearTimeout(timer)
   }
-
-  throw lastErr
-}
-
-/**
- * 带重试但无超时的 fetch（用于长时间请求）
- * 不使用 AbortController，依赖 CapacitorHttp 原生层保持连接
- * APP 切后台时原生 HTTP 层继续工作，WebView 恢复后 promise 自然 resolve
- * 注意：仅用于非 DM-Fox 场景；DM-Fox 需要 AbortController 避免代理 502
- */
-async function fetchWithRetryNoTimeout(url: string, init: RequestInit): Promise<Response> {
-  const maxAttempts = 3
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await fetch(url, init)
-    } catch (err) {
-      const isNetwork = err instanceof TypeError || (err instanceof DOMException && err.name === 'AbortError')
-      if (attempt < maxAttempts && isNetwork) {
-        await new Promise((r) => setTimeout(r, 2000 * attempt))
-        continue
-      }
-      throw err
-    }
-  }
-  throw new Error('请求失败')
 }
 
 /**
@@ -465,7 +403,7 @@ export async function submitGenerationSync(
 
     try {
       return parseSyncResponse(
-        await fetchWithRetry(apiUrl, {
+        await submitOnce(apiUrl, {
           method: 'POST',
           headers: { Authorization: `Bearer ${settings.apiKey}` },
           body: formData,
@@ -487,11 +425,11 @@ export async function submitGenerationSync(
     quality: params.quality,
     n: params.n || 1,
   })
-  console.log('[submitGenerationSync:generations]', { apiUrl, body: reqBody, timeoutMs, isCapacitor: isCapacitor })
+  console.log('[submitGenerationSync:generations]', { apiUrl, timeoutMs, isCapacitor: isCapacitor })
 
   try {
     return parseSyncResponse(
-      await fetchWithRetry(apiUrl, {
+      await submitOnce(apiUrl, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${settings.apiKey}`,
@@ -542,12 +480,10 @@ export async function fetchImageAsDataUrl(url: string): Promise<string> {
     throw new Error(`图片下载失败：HTTP ${response.status}`)
   }
   const blob = await response.blob()
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result as string)
-    reader.onerror = reject
-    reader.readAsDataURL(blob)
-  })
+  if (!blob.size || /^(text\/|application\/(?:json|xml|.*\+json))/i.test(blob.type)) {
+    throw new Error('下载内容为空或不是图片')
+  }
+  return blobToDataUrl(blob)
 }
 
 // ===== 模型列表 =====
@@ -649,14 +585,14 @@ export async function generateGrsai(
 
   console.log('[generateGrsai]', { url: `${base}/v1/api/generate`, model: settings.model, aspectRatio, images: (inputImageDataUrls || []).length })
 
-  const res = await fetch(`${base}/v1/api/generate`, {
+  const res = await submitOnce(`${base}/v1/api/generate`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${settings.apiKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
-  })
+  }, (settings.timeout || 300) * 1000)
 
   if (!res.ok) {
     let msg = `HTTP ${res.status}`
@@ -681,8 +617,9 @@ export async function generateGrsai(
       await new Promise((r) => setTimeout(r, 3000))
       const q = await fetch(`${base}/v1/api/result?id=${encodeURIComponent(j.id!)}`, {
         headers: { Authorization: `Bearer ${settings.apiKey}` },
-      })
-      if (!q.ok) continue
+      }).catch(() => null)
+      if (!q || q.status === 429 || q.status >= 500) continue
+      if (!q.ok) throw new Error(`查询任务 ${j.id} 失败（HTTP ${q.status}）`)
       const qj = (await q.json().catch(() => null)) as GrsaiResult | null
       if (!qj) continue
       if (qj.status === 'succeeded') { j = qj; break }
@@ -705,8 +642,7 @@ export async function generateGrsai(
   const images: string[] = []
   for (const url of urls) {
     try {
-      const blob = await (await fetch(url, { cache: 'no-store' })).blob()
-      images.push(await blobToDataUrl(blob))
+      images.push(await fetchImageAsDataUrl(url))
     } catch { /* skip */ }
   }
   if (!images.length) throw new Error('图片下载失败')

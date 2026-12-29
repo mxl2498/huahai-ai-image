@@ -881,21 +881,7 @@ export async function submitTask() {
     }
 
     try {
-      // 网络错误重试 3 次（CapacitorHttp 原生层保持连接，切后台后恢复可继续）
-      let result: Awaited<ReturnType<typeof submitGenerationSync>> | undefined
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          result = await submitGenerationSync(settings, task.prompt, task.params, inputDataUrls, maskDataUrl)
-          break
-        } catch (err) {
-          if (attempt < 3 && isNetworkError(err)) {
-            updateTaskInStore(taskId, { progress: Math.round(attempt * 30) })
-            continue
-          }
-          throw err
-        }
-      }
-      if (!result) throw new Error('生成失败')
+      const result = await submitGenerationSync(settings, task.prompt, task.params, inputDataUrls, maskDataUrl)
 
       const finishedAt = Date.now()
       updateTaskInStore(taskId, {
@@ -1152,20 +1138,7 @@ export async function retryTask(taskId: string) {
       // 使用当前 store 中的遮罩图
       const maskDataUrl = maskImage?.dataUrl
 
-      let result: Awaited<ReturnType<typeof submitGenerationSync>> | undefined
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          result = await submitGenerationSync(settings, task.prompt, task.params, inputDataUrls, maskDataUrl)
-          break
-        } catch (err) {
-          if (attempt < 3 && isNetworkError(err)) {
-            updateTaskInStore(taskId, { progress: Math.round(attempt * 30) })
-            continue
-          }
-          throw err
-        }
-      }
-      if (!result) throw new Error('重试失败')
+      const result = await submitGenerationSync(settings, task.prompt, task.params, inputDataUrls, maskDataUrl)
       updateTaskInStore(taskId, {
         status: 'completed',
         outputUrls: result.images,
