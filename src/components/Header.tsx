@@ -13,20 +13,20 @@ export default function Header() {
     >
       <div className="px-5 h-14 flex items-center justify-between max-w-3xl mx-auto">
         <div className="flex items-center gap-2.5 min-w-0">
-          <img src="/logo.png" alt="花海Ai生图" className="w-8 h-8 rounded-full object-cover shadow-sm" />
+          <img src="/logo.png" alt="花海AI 生图" className="w-8 h-8 rounded-full object-cover shadow-sm" />
           <div className="leading-tight">
             <div className="text-[15px] font-bold tracking-tight">
-              花海<span className="bg-gradient-to-r from-orange-500 to-red-500 bg-clip-text text-transparent">Ai生图</span>
+              花海<span className="bg-gradient-to-r from-orange-500 to-red-500 bg-clip-text text-transparent">AI 生图</span>
             </div>
-            <div className="text-[10px] text-gray-400 dark:text-gray-500 truncate max-w-[140px]">
-              {settings.apiKey ? (cfg?.label || settings.provider) + ' · ' + (settings.model || '未选模型') : '未配置 API Key'}
+            <div className="text-xs text-gray-500 dark:text-gray-400 truncate max-w-[195px]">
+              {settings.apiKey ? (cfg?.label || settings.provider) + ' · ' + (settings.model || '未选模型') : '点击右侧设置连接模型'}
             </div>
           </div>
         </div>
 
         <button
           onClick={() => setShowSettings(true)}
-          className="p-2.5 rounded-xl text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
+          className="p-2.5 rounded-xl text-gray-600 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
           title="设置"
           aria-label="设置"
         >

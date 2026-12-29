@@ -49,11 +49,11 @@ export default function WorkspaceBar() {
   return (
     <div className="flex items-center justify-between mb-4 mt-6">
       <div className="flex items-baseline gap-2 min-w-0">
-        <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-200">
+        <h2 className="text-lg font-semibold text-gray-700 dark:text-gray-200">
           {folderName ? folderName : '作品'}
         </h2>
-        <span className="text-[11px] text-gray-300 dark:text-gray-600 tabular-nums">
-          {tasks.length} 张{folderName && ' · 已筛选'} · 今日 {todayCount}
+        <span className="text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+          {tasks.length} 个任务{folderName && ' · 已筛选'} · 今日 {todayCount}
         </span>
       </div>
 

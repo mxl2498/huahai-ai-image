@@ -7,6 +7,7 @@ import { usePullToRefresh } from './hooks/usePullToRefresh'
 import { setStatusBarStyle, setStatusBarColor, onNetworkChange, onAppStateChange } from './lib/native'
 import { requestNotificationPermission } from './lib/native'
 import { resumeInProgressTasks } from './store'
+import Inspiration from './components/Inspiration'
 import Header from './components/Header'
 import CreatePanel from './components/CreatePanel'
 import WorkspaceBar from './components/WorkspaceBar'
@@ -27,6 +28,7 @@ import UpdateBanner from './components/UpdateBanner'
 export default function App() {
   const setSettings = useStore((s) => s.setSettings)
   const showToast = useStore((s) => s.showToast)
+  const hasTasks = useStore(s => s.tasks.length > 0)
   const darkMode = useStore((s) => s.darkMode)
   const refreshTasks = useCallback(async () => {
     await initStore()
@@ -46,8 +48,6 @@ export default function App() {
   // 状态栏 + 网络监听 + 生命周期
   useEffect(() => {
     if (isNative()) {
-      setStatusBarStyle(false)
-      setStatusBarColor('#ffffff')
       requestNotificationPermission()
     }
     const cleanupNet = onNetworkChange((connected) => {
@@ -117,11 +117,10 @@ export default function App() {
       {/* 作品区（上方） */}
       <main
         className="px-4 sm:px-6 max-w-3xl mx-auto"
-        style={{ paddingBottom: 'calc(12rem + var(--safe-bottom))' }}
+        style={{ paddingBottom: 'calc(var(--composer-height, 12rem) + var(--safe-bottom))' }}
         onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
       >
-        <WorkspaceBar />
-        <TaskGrid />
+        {hasTasks ? <><WorkspaceBar /><TaskGrid /></> : <Inspiration />}
       </main>
 
       {/* 输入栏（底部固定） */}
