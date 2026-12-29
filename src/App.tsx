@@ -4,7 +4,7 @@ import { useStore } from './store'
 import { normalizeBaseUrl } from './lib/api'
 import { isNative } from './lib/platform'
 import { usePullToRefresh } from './hooks/usePullToRefresh'
-import { setStatusBarStyle, setStatusBarColor, onNetworkChange, onAppStateChange } from './lib/native'
+import { setStatusBarStyle, onNetworkChange, onAppStateChange } from './lib/native'
 import { requestNotificationPermission } from './lib/native'
 import { resumeInProgressTasks } from './store'
 import { Title, Materials, Profile, EmptyGallery } from './components/StudioPages'
@@ -50,8 +50,9 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode)
     if (isNative()) {
-      setStatusBarStyle(darkMode)
-      setStatusBarColor(getComputedStyle(document.documentElement).getPropertyValue('--paper').trim())
+      const color = getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()
+      setStatusBarStyle(darkMode, color)
+      document.querySelector('meta[name=theme-color]')?.setAttribute('content', color)
     }
   }, [darkMode, accent])
 

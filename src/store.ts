@@ -422,6 +422,7 @@ export function getTaskStats(): TaskStats {
 
 interface AppState {
   editorSource?: string
+  editorInputId?: string
   editingId?: string
   // 设置
   settings: AppSettings
@@ -871,6 +872,7 @@ export async function submitTask() {
   if (BANANA_LONG[params.size] && !isBanana3(settings.model)) return showToast('请切换至 Banana 3 或重新选择画面比例','info')
   if (!prompt.trim() && !inputImages.length) return showToast('请输入提示词或添加参考图','error')
   if (tasks.slice(999).some(active)) return showToast('队列已满，请等待任务完成','error')
+  if (inputImages.some(img=>img.markedRegion) && !prompt.trim()) return showToast('请描述标记区域要改成什么','info')
   if (maskImage && inputImages.length > 1 && settings.multiMode === 'collage') return showToast('遮罩对应第一张参考图，请选择独立多图','error')
   if (maskImage && (!inputImages.length || cfg.apiStyle === 'grsai')) return showToast('当前模式无法使用遮罩，请清除遮罩或切换供应商','error')
   const job: NonNullable<TaskRecord['job']> = {
@@ -906,10 +908,14 @@ async function run(t:TaskRecord) {
   let sent = false
   try {
     const settings = jobSettings(t)
-    const description = t.parentId
+    const instruction = t.parentId
       ? ['第一张图是上一版成品。保留未要求变更的构图、文字和主体，优先执行本轮要求。',
          '前序要求（仅作背景）：'+(t.history || []).join('；').slice(-3000),'本轮修改：'+t.prompt].join('\n')
       : t.prompt
+    const marked = t.job?.inputs.flatMap((img,i)=>img.markedRegion ? [i+1] : []) || []
+    const description = marked.length
+      ? '第'+marked.join('、')+'张参考图的半透明红色区域是编辑标记。只修改标记内的内容，去除标记，保持其余区域、文字、构图不变。修改要求：'+instruction
+      : instruction
     const requestPrompt = t.params.exclude?.trim()
       ? description + '\n请勿在画面中出现以下内容：' + t.params.exclude.trim()
       : description

@@ -235,6 +235,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
             </div>
           )}
 
+          {inputImages.some(img=>img.markedRegion) && <p className="text-xs py-1">红色标记会随图发送，请描述要替换的内容。圈外也可能变化。</p>}
           {/* 输入行 */}
           <div className="prompt-space">
             <textarea

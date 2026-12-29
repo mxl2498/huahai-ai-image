@@ -56,7 +56,7 @@ export default function MaskEditor(){
 }
 
 function Editor({src}:{src:string}){
-  const close=()=>useStore.setState({showMaskEditor:false,editorSource:undefined})
+  const close=()=>useStore.setState({showMaskEditor:false,editorSource:undefined,editorInputId:undefined})
   useBodyScrollLock(true)
   useCloseOnEscape(true,close)
   const toast=useStore(s=>s.showToast)
@@ -196,22 +196,31 @@ function Editor({src}:{src:string}){
         ctx.globalCompositeOperation='destination-over'
       }
       ctx.drawImage(base,0,0)
+      const markedRegion=redraw && !supportsMask
+      if(markedRegion){
+        ctx.globalCompositeOperation='source-over'
+        ctx.globalAlpha=.46
+        ctx.drawImage(mask,0,0)
+      }
       const dataUrl=output.toDataURL('image/png')
       if(dataUrl==='data:,')throw Error()
       const state=useStore.getState()
-      const others=state.inputImages.filter(i=>i.dataUrl!==src)
-      if(others.length>=16)return toast('参考图已满，请移除一张再合成','info')
-      const first={id:crypto.randomUUID(),dataUrl}
+      const index=state.inputImages.findIndex(i=>state.editorInputId ? i.id===state.editorInputId : i.dataUrl===src)
+      const inputImages=[...state.inputImages]
+      const replacement={id:crypto.randomUUID(),dataUrl,markedRegion}
+      if(index>=0)inputImages.splice(index,1)
+      if(inputImages.length>=16)return toast('参考图已满，请移除一张再合成','info')
+      inputImages.unshift(replacement)
       let maskImage=null
-      if(redraw){
+      if(redraw && supportsMask){
         const m=mask.getContext('2d')!
         m.globalCompositeOperation='source-out'
         m.fillStyle='white';m.fillRect(0,0,w,h)
         maskImage={id:crypto.randomUUID(),dataUrl:mask.toDataURL('image/png')}
       }
-      useStore.setState({inputImages:[first,...others],maskImage,editingId:undefined})
+      useStore.setState({inputImages,maskImage,editingId:index===0?state.editingId:undefined})
       close()
-      toast(redraw?'选区已带回，请填写修改要求后点生成':'合成图已设为第一张参考图','success')
+      toast(redraw?'选区已带回，请填写修改要求后点生成':'已用合成图替换当前参考图','success')
     }catch{toast('处理失败，请缩小底图后再试','error')}
     finally{setBusy(false)}
   }
@@ -249,10 +258,14 @@ function Editor({src}:{src:string}){
           onPointerUp={()=>{if(draft)commit(draft)}} onKeyUp={()=>{if(draft)commit(draft)}}/>
           {property==='angle'?l.angle+'°':Math.round(l[property]*100)+'%'}</div>
       </> : tool==='画笔'||tool==='擦除'?<div className="cut-row">笔宽<input type="range" min={3} max={100} value={width} onChange={e=>brush(+e.target.value)}/>{width}</div>:
-      <p>{supportsMask?'圈选后可置入图片，或将选区带回创作页重绘。':'此接口不支持遮罩，可置入图片后合成作参考。'}</p>}
+      <p>{supportsMask?'圈选后可置入图片，或将选区带回创作页重绘。':'选图可直接替换圈内内容。标记改图会把红色选区画到参考图上，模型可能改动圈外。'}</p>}
       <div className="cut-row actions">
-        <button disabled={!l||busy||original} onClick={()=>finish(false)}>合成作参考</button>
-        <button disabled={!supportsMask||busy||original} onClick={()=>finish(true)}>AI 重绘 →</button>
+        <button disabled={busy||original} onClick={()=>{
+          if(l)return finish(false)
+          if(bounds())insert.current?.click()
+          else toast('请先圈选要替换的区域','info')
+        }}>{l?'完成替换':'选图替换'}</button>
+        <button disabled={busy||original} onClick={()=>finish(true)}>{supportsMask?'AI 重绘 →':'标记改图 →'}</button>
       </div>
     </div>
   </section>

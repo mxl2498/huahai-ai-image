@@ -36,7 +36,7 @@ export default function PreviewStage({ pick, gallery }: {pick:()=>void; gallery:
     {url && broken!==url && <button className="stage-edit" onClick={async()=>{
       try {
         const editorSource=url.startsWith('data:')?url:await fetchImageAsDataUrl(url)
-        useStore.setState({editorSource,showMaskEditor:true})
+        useStore.setState({editorSource,editorInputId:reference?refs[selected].id:undefined,showMaskEditor:true})
       }catch{useStore.getState().showToast('底图读取失败','error')}
     }}>圈选编辑</button>}
     {!!refs.length && last && <div className="stage-switch">

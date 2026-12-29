@@ -1,5 +1,5 @@
 import { isNative } from './platform'
-import { registerPlugin } from '@capacitor/core'
+import { Capacitor, registerPlugin } from '@capacitor/core'
 
 interface GallerySaverPlugin {
   saveToGallery(options: { filePath: string; fileName: string; mimeType: string }): Promise<{ uri: string; displayName: string }>
@@ -30,19 +30,14 @@ export async function hapticNotification(type: 'success' | 'warning' | 'error' =
 }
 
 /** 状态栏 */
-export async function setStatusBarStyle(dark: boolean) {
+const insets = registerPlugin<{setSurface(opts:{color:string}):Promise<void>}>('StudioInsets')
+
+export async function setStatusBarStyle(dark: boolean, color:string) {
   if (!isNative()) return
   try {
+    if (Capacitor.getPlatform()==='android') await insets.setSurface({color}).catch(()=>{})
     const { StatusBar, Style } = await import('@capacitor/status-bar')
     await StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light })
-  } catch { /* ignore */ }
-}
-
-export async function setStatusBarColor(color: string) {
-  if (!isNative()) return
-  try {
-    const { StatusBar } = await import('@capacitor/status-bar')
-    await StatusBar.setBackgroundColor({ color })
   } catch { /* ignore */ }
 }
 

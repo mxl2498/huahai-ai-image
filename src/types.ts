@@ -113,6 +113,7 @@ export const DEFAULT_PARAMS: TaskParams = {
 
 // ===== 输入图片 =====
 export interface InputImage {
+  markedRegion?: boolean
   id: string
   dataUrl: string
   /** 上传后服务端返回的 URL */
