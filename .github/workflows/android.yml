@@ -1,0 +1,118 @@
+name: Android preview
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    tags: ['v*-preview']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The default branch only hosts the workflow until Studio is merged.
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && 'ui/studio-and-requests' || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - id: meta
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then [[ "$GITHUB_REF_NAME" == "v$version-preview" ]]; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          git rev-parse HEAD
+      - run: |
+          sed -i 's@https://registry.npmmirror.com/@https://registry.npmjs.org/@g' package-lock.json
+          npm ci --no-audit --no-fund
+          node --test tests/*.test.mjs
+          npm run build
+      - uses: actions/setup-java@v4
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build unsigned preview
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        run: |
+          npx --no-install cap sync android
+          cd android
+          sed -i '/maven.aliyun.com/d' build.gradle
+          sed -i 's@mirrors.cloud.tencent.com/gradle/@services.gradle.org/distributions/@;s/-all.zip/-bin.zip/' gradle/wrapper/gradle-wrapper.properties
+          bash gradlew --no-daemon -PcloudPreview :app:assembleDebug
+          cp app/build/outputs/apk/debug/*unsigned.apk "$RUNNER_TEMP/unsigned.apk"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/unsigned.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  sign:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    environment: preview-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      APK: Huahai-Studio-${{ needs.check.outputs.version }}-preview.apk
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned
+      - name: Sign and verify package, version and certificate
+        env:
+          KEY_DATA: ${{ secrets.PREVIEW_KEYSTORE_B64 }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/signing.ks"' EXIT
+          printf '%s' "$KEY_DATA" | base64 -d > "$RUNNER_TEMP/signing.ks"
+          unset KEY_DATA
+          export PATH="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1):$PATH"
+          zipalign -f 4 unsigned.apk aligned.apk
+          apksigner sign --ks "$RUNNER_TEMP/signing.ks" --ks-key-alias androiddebugkey --ks-pass pass:android --out "$APK" aligned.apk
+          apksigner verify --print-certs "$APK" | grep -F 'SHA-256 digest: d8f486d5d6773da6239818c92455f783bb3b6917cbcdc80893c58ca6afb62947'
+          aapt dump badging "$APK" > info
+          grep -F "package: name='com.huahai.aigen.preview'" info | grep -F "versionName='$VERSION-preview'"
+          if grep -q application-debuggable info; then exit 1; fi
+          sha256sum "$APK" > "$APK.sha256"
+          cat "$APK.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Huahai-Studio-${{ needs.check.outputs.version }}-preview
+          path: |
+            Huahai-*.apk
+            Huahai-*.apk.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [check, sign]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Huahai-Studio-${{ needs.check.outputs.version }}-preview
+      - name: Publish verified prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c *.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "花海 AI Studio $GITHUB_REF_NAME" --generate-notes *.apk *.sha256

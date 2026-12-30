@@ -59,6 +59,10 @@ android {
         debug {
             applicationIdSuffix '.preview'
             versionNameSuffix '-preview'
+            if (project.hasProperty('cloudPreview')) {
+                debuggable false
+                signingConfig null
+            }
         }
         release {
             minifyEnabled false
