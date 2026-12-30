@@ -6,7 +6,7 @@ interface GallerySaverPlugin {
 }
 
 interface InstallerPlugin {
-  installApk(options: { filePath: string }): Promise<void>
+  installApk(options: { url:string; digest:string; size:number; version:string }): Promise<void>
 }
 
 const GallerySaver = registerPlugin<GallerySaverPlugin>('GallerySaver')

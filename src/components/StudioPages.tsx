@@ -41,6 +41,7 @@ export function Profile() {
     [KeyRound, '模型与供应商', () => store.setShowSettings(true)],
     [ChartNoAxesColumn, '用量统计', () => store.setShowStats(true)],
     [Database, '本地数据管理', () => store.setShowDbManage(true)],
+    [RefreshCcw, '检查更新', () => window.dispatchEvent(new Event('studio-check-update'))],
     [RefreshCcw, '找回远程任务', () => store.setShowFetchModal(true)],
     [dark ? Sun : Moon, dark ? '切换浅色模式' : '切换深色模式', store.toggleDark],
   ] as const
