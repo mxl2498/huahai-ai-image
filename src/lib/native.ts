@@ -1,12 +1,12 @@
 import { isNative } from './platform'
-import { registerPlugin } from '@capacitor/core'
+import { Capacitor, registerPlugin } from '@capacitor/core'
 
 interface GallerySaverPlugin {
   saveToGallery(options: { filePath: string; fileName: string; mimeType: string }): Promise<{ uri: string; displayName: string }>
 }
 
 interface InstallerPlugin {
-  installApk(options: { filePath: string }): Promise<void>
+  installApk(options: { url:string; digest:string; size:number; version:string }): Promise<void>
 }
 
 const GallerySaver = registerPlugin<GallerySaverPlugin>('GallerySaver')
@@ -30,19 +30,14 @@ export async function hapticNotification(type: 'success' | 'warning' | 'error' =
 }
 
 /** 状态栏 */
-export async function setStatusBarStyle(dark: boolean) {
+const insets = registerPlugin<{setSurface(opts:{color:string}):Promise<void>}>('StudioInsets')
+
+export async function setStatusBarStyle(dark: boolean, color:string) {
   if (!isNative()) return
   try {
+    if (Capacitor.getPlatform()==='android') await insets.setSurface({color}).catch(()=>{})
     const { StatusBar, Style } = await import('@capacitor/status-bar')
     await StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light })
-  } catch { /* ignore */ }
-}
-
-export async function setStatusBarColor(color: string) {
-  if (!isNative()) return
-  try {
-    const { StatusBar } = await import('@capacitor/status-bar')
-    await StatusBar.setBackgroundColor({ color })
   } catch { /* ignore */ }
 }
 
@@ -121,7 +116,7 @@ export async function downloadImage(url: string, filename: string): Promise<bool
       reader.readAsDataURL(blob)
     })
 
-    const ext = blob.type.split('/')[1] || 'png'
+    const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type.split('/')[1] || 'png'
     const mimeType = blob.type || 'image/png'
     const path = `download_${Date.now()}.${ext}`
 
@@ -170,7 +165,7 @@ export async function shareImage(url: string, title?: string): Promise<boolean> 
       reader.readAsDataURL(blob)
     })
 
-    const ext = blob.type.split('/')[1] || 'png'
+    const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type.split('/')[1] || 'png'
     const mimeType = blob.type || 'image/png'
     const path = `share_${Date.now()}.${ext}`
 

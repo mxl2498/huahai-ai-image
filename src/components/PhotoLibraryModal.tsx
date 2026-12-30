@@ -1,10 +1,10 @@
-﻿import { useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useStore, uploadToLibrary, addLibraryImageToInput } from '../store'
 import type { PhotoLibraryImage } from '../types'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 
-export default function PhotoLibraryModal() {
+export default function PhotoLibraryModal({ onSelect }: { onSelect: () => void }) {
   const showPhotoLibrary = useStore((s) => s.showPhotoLibrary)
   const setShowPhotoLibrary = useStore((s) => s.setShowPhotoLibrary)
   const photoLibrary = useStore((s) => s.photoLibrary)
@@ -63,6 +63,7 @@ export default function PhotoLibraryModal() {
 
   const handleSelect = (img: PhotoLibraryImage) => {
     addLibraryImageToInput(img)
+    onSelect()
     setShowPhotoLibrary(false)
   }
 

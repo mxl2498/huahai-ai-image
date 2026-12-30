@@ -4,10 +4,11 @@ import { useStore } from './store'
 import { normalizeBaseUrl } from './lib/api'
 import { isNative } from './lib/platform'
 import { usePullToRefresh } from './hooks/usePullToRefresh'
-import { setStatusBarStyle, setStatusBarColor, onNetworkChange, onAppStateChange } from './lib/native'
+import { setStatusBarStyle, onNetworkChange, onAppStateChange } from './lib/native'
 import { requestNotificationPermission } from './lib/native'
 import { resumeInProgressTasks } from './store'
-import Header from './components/Header'
+import { Title, Materials, Profile, EmptyGallery } from './components/StudioPages'
+import Header, { Navigation } from './components/Header'
 import CreatePanel from './components/CreatePanel'
 import WorkspaceBar from './components/WorkspaceBar'
 import TaskGrid from './components/TaskGrid'
@@ -25,11 +26,59 @@ import Toast from './components/Toast'
 import UpdateBanner from './components/UpdateBanner'
 
 export default function App() {
+  useEffect(() => {
+    const root=document.documentElement
+    const viewport=window.visualViewport
+    const height=()=>viewport?.height ?? window.innerHeight
+    let baseline=height()
+    let frame=0
+    const update=(visible:boolean)=>{
+      root.classList.toggle('ime-visible',visible)
+      cancelAnimationFrame(frame)
+      if(visible)frame=requestAnimationFrame(()=>{
+        const el=document.activeElement
+        if(el?.matches('#prompt,.negative input'))el.scrollIntoView({block:'center'})
+      })
+    }
+    const show=()=>update(true)
+    const hide=()=>update(false)
+    const resize=()=>{
+      if(!document.activeElement?.matches('textarea,input,[contenteditable=true]')){
+        baseline=height()
+        hide()
+      }else if(baseline-height()>100)show()
+      else if(!isNative())hide()
+    }
+    window.addEventListener('keyboardWillShow',show)
+    window.addEventListener('keyboardDidShow',show)
+    window.addEventListener('keyboardDidHide',hide)
+    window.addEventListener('resize',resize)
+    viewport?.addEventListener('resize',resize)
+    return ()=>{
+      window.removeEventListener('keyboardWillShow',show)
+      window.removeEventListener('keyboardDidShow',show)
+      window.removeEventListener('keyboardDidHide',hide)
+      window.removeEventListener('resize',resize)
+      viewport?.removeEventListener('resize',resize)
+      hide()
+    }
+  },[])
   const setSettings = useStore((s) => s.setSettings)
   const showToast = useStore((s) => s.showToast)
+  const [submitting, setSubmitting] = useState(false)
+  const [tab, setTab] = useState(0)
+  const go = (page: number) => {
+    setTab(page)
+    window.scrollTo(0, 0)
+  }
+  const create = () => go(0)
+  const hasTasks = useStore(s => s.tasks.length > 0)
+  const accent = useStore(s=>s.settings.accent)
+  useEffect(()=>{document.documentElement.dataset.accent=accent || 'orange'},[accent])
   const darkMode = useStore((s) => s.darkMode)
   const refreshTasks = useCallback(async () => {
     await initStore()
+    resumeInProgressTasks(true)
     showToast('已刷新', 'success')
   }, [showToast])
   const { pullDistance, refreshing, onTouchStart, onTouchMove, onTouchEnd } = usePullToRefresh(refreshTasks)
@@ -38,22 +87,21 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode)
     if (isNative()) {
-      setStatusBarStyle(darkMode)
-      setStatusBarColor(darkMode ? '#111827' : '#ffffff')
+      const color = getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()
+      setStatusBarStyle(darkMode, color)
+      document.querySelector('meta[name=theme-color]')?.setAttribute('content', color)
     }
-  }, [darkMode])
+  }, [darkMode, accent])
 
   // 状态栏 + 网络监听 + 生命周期
   useEffect(() => {
     if (isNative()) {
-      setStatusBarStyle(false)
-      setStatusBarColor('#ffffff')
       requestNotificationPermission()
     }
     const cleanupNet = onNetworkChange((connected) => {
       setOffline(!connected)
       if (!connected) showToast('网络已断开', 'error')
-      else showToast('网络已恢复', 'success')
+      else resumeInProgressTasks(true)
     })
     // APP 回到前台时恢复中断的任务
     const cleanupApp = onAppStateChange(({ isActive }) => {
@@ -92,7 +140,7 @@ export default function App() {
 
   return (
     <>
-      <Header />
+      <Header history={()=>go(1)}/>
       <UpdateBanner />
       {/* 离线提示 */}
       {offline && (
@@ -114,24 +162,25 @@ export default function App() {
           </div>
         </div>
       )}
-      {/* 作品区（上方） */}
-      <main
-        className="px-4 sm:px-6 max-w-3xl mx-auto"
-        style={{ paddingBottom: 'calc(12rem + var(--safe-bottom))' }}
-        onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
-      >
-        <WorkspaceBar />
-        <TaskGrid />
+      <main className={tab === 0 ? "studio create-home" : "studio"} key={tab}
+        onTouchStart={tab === 1 ? onTouchStart : undefined}
+        onTouchMove={tab === 1 ? onTouchMove : undefined}
+        onTouchEnd={tab === 1 ? onTouchEnd : undefined}>
+        {tab === 0 && <CreatePanel gallery={()=>go(1)} submitting={submitting} setSubmitting={setSubmitting}/>}
+        {tab === 1 && <>
+          <Title kicker="GALLERY" title="我的作品"/>
+          {hasTasks ? <><WorkspaceBar/><TaskGrid/></> : <EmptyGallery create={create}/>}
+        </>}
+        {tab === 2 && <Materials create={create}/>}
+        {tab === 3 && <Profile/>}
       </main>
-
-      {/* 输入栏（底部固定） */}
-      <CreatePanel />
-
-      <DetailModal />
-      <Lightbox />
+      <Navigation tab={tab} go={go}/>
+      <DetailModal onReuse={create}/>
+      <PhotoLibraryModal onSelect={create}/>
+      <Lightbox onEdit={create}/>
       <SettingsModal />
       <FetchTaskModal />
-      <PhotoLibraryModal />
+
       <StatsModal />
       <MaskEditor />
       <MaskHelpModal />

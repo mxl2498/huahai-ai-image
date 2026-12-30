@@ -1,7 +1,9 @@
+import { explainError } from '../lib/errors'
 import { useEffect, useState, useCallback } from 'react'
+import { PlugZap } from 'lucide-react'
 import { normalizeBaseUrl, fetchModels } from '../lib/api'
 import { useStore, clearAllData } from '../store'
-import { DEFAULT_SETTINGS, DEFAULT_PROVIDERS, getAllProviders, getProviderConfig, type AppSettings, type ProviderConfig } from '../types'
+import { MAX_CONCURRENCY, isBanana3, DEFAULT_SETTINGS, DEFAULT_PROVIDERS, getAllProviders, getProviderConfig, type AppSettings, type ProviderConfig } from '../types'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { isNative } from '../lib/platform'
@@ -36,6 +38,8 @@ export default function SettingsModal() {
   const [showProviderPicker, setShowProviderPicker] = useState(false)
   const [editing, setEditing] = useState<ProviderConfig | null>(null)
   const [isNew, setIsNew] = useState(false)
+  const [testingProvider, setTestingProvider] = useState<string | null>(null)
+  const [providerTest, setProviderTest] = useState<Record<string, 'ok' | 'error'>>({})
 
   useEffect(() => {
     if (showSettings) {
@@ -60,16 +64,8 @@ export default function SettingsModal() {
       setModels(result.models)
       showToast(`获取到 ${result.models.length} 个可用模型`, 'success')
     } catch (err) {
-      // 该平台未开放模型列表接口
-      const cfg = getProviderConfig({ provider: cur.provider, customProviders: cur.customProviders })
-      if (cfg?.apiStyle === 'grsai') {
-        setModels([])
-        setModelsError(null)
-        showToast('GRSAI 未开放模型列表接口，默认 gpt-image-2，其他模型请手动输入', 'info')
-      } else {
-        setModels([])
-        setModelsError(err instanceof Error ? err.message : '获取失败')
-      }
+      setModels([])
+      setModelsError(explainError(err))
     } finally {
       setModelsLoading(false)
     }
@@ -82,10 +78,11 @@ export default function SettingsModal() {
       apiKey: nextDraft.apiKey,
       providerKeys: nextDraft.providerKeys || {},
       customProviders: nextDraft.customProviders || [],
-      model: nextDraft.model.trim() || DEFAULT_SETTINGS.model,
+      model: nextDraft.model.trim(),
       timeout: Number(nextDraft.timeout) || DEFAULT_SETTINGS.timeout,
       updateRepo: (nextDraft.updateRepo || '').trim(),
     }
+    setProviderTest({})
     setDraft(normalizedDraft)
     setSettings(normalizedDraft)
   }
@@ -139,14 +136,14 @@ export default function SettingsModal() {
     if (!cfg) return
     // 保存当前 key
     const keys = { ...(draft.providerKeys || {}) }
-    if (draft.apiKey) keys[draft.provider] = draft.apiKey
+    keys[draft.provider] = draft.apiKey
     commitSettings({
       ...draft,
       provider: key,
       providerKeys: keys,
       apiKey: keys[key] || '',
       baseUrl: cfg.baseUrl,
-      model: cfg.model,
+      model: draft.providerModels?.[key] || cfg.model,
     })
     setShowProviderPicker(false)
     setModels([])
@@ -164,7 +161,8 @@ export default function SettingsModal() {
       provider: cfg.key,
       baseUrl: normalizeBaseUrl(cfg.baseUrl),
       model: cfg.model,
-      apiKey: (draft.providerKeys || {})[cfg.key] || draft.apiKey || '',
+      apiKey: providers.find(p => p.key === cfg.key)?.baseUrl === cfg.baseUrl ? (draft.providerKeys[cfg.key] || '') : '',
+      providerKeys: {...draft.providerKeys, [draft.provider]:draft.apiKey},
     }
     setEditing(null)
     setIsNew(false)
@@ -197,6 +195,21 @@ export default function SettingsModal() {
     })
   }
 
+  const testProvider = async (p: ProviderConfig) => {
+    const key = p.key === draft.provider ? draft.apiKey : draft.providerKeys?.[p.key] || ''
+    if (!key.trim()) return showToast(`请先填写「${p.label}」的 API Key`, 'error')
+    setTestingProvider(p.key)
+    setProviderTest(s=>{const next={...s};delete next[p.key];return next})
+    try {
+      const result = await fetchModels({ ...draft, provider: p.key, baseUrl: p.baseUrl, apiKey: key, model: p.model })
+      setProviderTest((s) => ({ ...s, [p.key]: 'ok' }))
+      showToast(`模型列表可读，共 ${result.models.length} 个模型`, 'success')
+    } catch (err) {
+      setProviderTest((s) => ({ ...s, [p.key]: 'error' }))
+      showToast(explainError(err), 'error')
+    } finally { setTestingProvider(null) }
+  }
+
   const mobile = typeof window !== 'undefined' && (isNative() || window.innerWidth < 768)
   const inputCls = 'w-full rounded-xl border border-gray-200/70 bg-white/60 px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-orange-400'
 
@@ -214,7 +227,7 @@ export default function SettingsModal() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
             </svg>
-            设置
+            工作室设置
           </h3>
           <button
             onClick={handleClose}
@@ -227,7 +240,7 @@ export default function SettingsModal() {
           </button>
         </div>
 
-        <div className="space-y-6">
+        <div className="settings-body space-y-6">
           {/* API 配置 */}
           <section>
             <h4 className="mb-4 text-sm font-medium text-gray-800 flex items-center gap-1.5">
@@ -275,6 +288,15 @@ export default function SettingsModal() {
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                             </svg>
                           )}
+                          {providerTest[p.key] === 'ok' && <span className="provider-test-ok">列表可读</span>}
+                        </button>
+                        <button
+                          onClick={() => testProvider(p)}
+                          disabled={testingProvider !== null}
+                          className="provider-test-button disabled:opacity-50"
+                          title="测试连接"
+                        >
+                          <PlugZap size={13}/>{testingProvider === p.key ? '测试中' : '测试连接'}
                         </button>
                         <button
                           onClick={() => {
@@ -307,7 +329,7 @@ export default function SettingsModal() {
                 {!editing && (
                   <button
                     onClick={() => {
-                      setEditing({ key: genProviderKey(), label: '', baseUrl: 'https://', model: '', isAsync: false })
+                      setEditing({ key: genProviderKey(), label: '', baseUrl: 'https://', model: '', isAsync: false, apiStyle: 'openai' })
                       setIsNew(true)
                     }}
                     className="mt-2 w-full py-2 rounded-xl border border-dashed border-orange-300 text-orange-500 text-xs font-medium hover:bg-orange-50 transition-colors"
@@ -331,6 +353,30 @@ export default function SettingsModal() {
                     />
                   </div>
                   <div>
+                    <span className="block text-[10px] text-gray-500 mb-1">接口类型</span>
+                    <select
+                      value={editing.apiStyle || 'openai'}
+                      onChange={(e) => setEditing({ ...editing, apiStyle: e.target.value as ProviderConfig['apiStyle'],
+                        isAsync:false,supportsCustomRatio:undefined,supportsCustomSize:undefined })}
+                      className={inputCls}
+                    >
+                      <option value="openai">OpenAI 兼容接口</option>
+                      <option value="grsai">GRSAI 接口</option>
+                      <option value="gemini">Gemini 原生 · generateContent</option>
+                    </select>
+                    <p className="mt-1 text-[10px] text-gray-400">{editing.apiStyle==='gemini'?'填服务根地址或 /v1beta，使用 Gemini API Key。':'填写服务根地址，无需附加 /v1。'}</p>
+                  </div>
+                  {editing.apiStyle!=='gemini' && <>
+                  <label className="flex items-center justify-between px-2.5 py-2 rounded-xl bg-white/70 border border-gray-100 text-[11px] text-gray-600">
+                    <span>允许自定义像素尺寸</span>
+                    <input type="checkbox" checked={editing.supportsCustomSize ?? ((editing.apiStyle ?? 'openai') === 'openai' && !isBanana3(editing.model))} onChange={e=>setEditing({...editing,supportsCustomSize:e.target.checked})}/>
+                  </label>
+                  <label className="flex items-center justify-between px-2.5 py-2 rounded-xl bg-white/70 border border-gray-100 text-[11px] text-gray-600">
+                    <span>允许自定义宽高比</span>
+                    <input type="checkbox" checked={editing.supportsCustomRatio ?? ((editing.apiStyle ?? 'openai') === 'openai' && !isBanana3(editing.model))} onChange={e=>setEditing({...editing,supportsCustomRatio:e.target.checked})}/>
+                  </label>
+                  </>}
+                  <div>
                     <span className="block text-[10px] text-gray-500 mb-1">API URL</span>
                     <input
                       value={editing.baseUrl}
@@ -348,7 +394,7 @@ export default function SettingsModal() {
                       className={inputCls}
                     />
                   </div>
-                  <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/70 border border-gray-100 text-xs text-gray-600">
+                  {(editing.apiStyle ?? 'openai')==='openai' && <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/70 border border-gray-100 text-xs text-gray-600">
                     <span>异步任务模式（提交后轮询 task_id）</span>
                     <button
                       onClick={() => setEditing({ ...editing, isAsync: !editing.isAsync })}
@@ -360,7 +406,7 @@ export default function SettingsModal() {
                         style={{ left: editing.isAsync ? 20 : 2, width: 18, height: 18 }}
                       />
                     </button>
-                  </label>
+                  </label>}
                   <div className="flex gap-2 pt-1">
                     <button
                       onClick={() => {
@@ -368,7 +414,13 @@ export default function SettingsModal() {
                           showToast('请填写名称、API URL 和默认模型', 'error')
                           return
                         }
-                        saveProvider(editing)
+                        let baseUrl=normalizeBaseUrl(editing.baseUrl.trim())
+                        try {
+                          const u=new URL(baseUrl)
+                          if(!['https:','http:'].includes(u.protocol)||u.username||u.password||u.search||u.hash)throw Error()
+                        }catch{return showToast('请填写有效的服务根地址，不要包含密钥或查询参数','error')}
+                        if(editing.apiStyle!=='gemini')baseUrl=baseUrl.replace(/\/v1$/,'')
+                        saveProvider({...editing,baseUrl,label:editing.label.trim(),model:editing.model.trim(),isAsync:editing.isAsync && (editing.apiStyle??'openai')==='openai'})
                       }}
                       className="flex-1 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-orange-500 to-red-500 text-white shadow-sm hover:opacity-90 transition-opacity"
                     >
@@ -470,17 +522,21 @@ export default function SettingsModal() {
                       </div>
                     ) : (
                       <div className="text-xs text-gray-400 py-1">
-                        {(() => {
-                          const cfg = getProviderConfig({ provider: draft.provider, customProviders: draft.customProviders })
-                          if (cfg?.apiStyle === 'grsai') {
-                            return 'GRSAI 未开放模型列表接口：默认使用 gpt-image-2，如需其他模型请手动输入'
-                          }
-                          return '点击"拉取模型"获取可用模型（New API 类站点显示的是分组名，直接选用即可），也可手动输入'
-                        })()}
+                        没有返回模型，可手动输入模型名称。
                       </div>
                     )}
                   </div>
                 )}
+              </div>
+
+              <div>
+                <label className="flex items-center justify-between gap-3 text-sm">最大并发数
+                  <select aria-label="最大并发数" className="rounded-xl border px-3 py-2 bg-[var(--paper)] text-[var(--ink)] border-[var(--line)]"
+                    value={draft.maxConcurrency} onChange={e=>commitSettings({...draft,maxConcurrency:Number(e.target.value)})}>
+                    {Array.from({length:MAX_CONCURRENCY},(_,i)=><option key={i} value={i+1}>{i+1} 个{i===1?'（默认）':''}</option>)}
+                  </select>
+                </label>
+                <p className="text-xs mt-2 text-[var(--dim)]">所有供应商共用，超出后排队。遇到限流时请调低。</p>
               </div>
 
               <label className="block">
@@ -505,8 +561,11 @@ export default function SettingsModal() {
               <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
               </svg>
-              外观
+              外观主题
             </h4>
+            <div className="choices mb-3">
+              {(['orange','blue','jade'] as const).map((accent,i)=><button key={accent} aria-pressed={(draft.accent||'orange')===accent} onClick={()=>commitSettings({...draft,accent})}>{['花海橙','雾蓝','青玉'][i]}</button>)}
+            </div>
             <button
               onClick={() => toggleDark()}
               className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-gray-50 border border-gray-100 text-sm text-gray-600 transition-colors hover:bg-gray-100"
@@ -545,6 +604,13 @@ export default function SettingsModal() {
             </div>
           </section>
 
+          <section>
+            <details className="text-sm leading-7"><summary>使用帮助</summary>
+              <p>选择供应商并填写密钥，选择可用模型后输入描述。排除内容会附在提示词中，实际效果取决于模型。</p>
+              <p>点预览区的圈选编辑，用手指圈出范围，或拖出矩形。置入本机图片后，可拖动、缩放或旋转，完成合成后作为参考图使用。</p>
+              <p>AI 重绘需要支持遮罩的接口。返回创作页后确认描述，再提交生成。点击作品大图可下载或继续改图。</p>
+            </details>
+          </section>
           {/* 数据管理 */}
           <section>
             <h4 className="mb-4 text-sm font-medium text-gray-800 flex items-center gap-1.5">

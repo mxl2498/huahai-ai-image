@@ -1,54 +1,16 @@
 import pkg from '../../package.json'
-export const APP_VERSION: string = pkg.version
+import { App } from '@capacitor/app'
+import { REPO,selectUpdate } from './updates'
+export const APP_VERSION:string=pkg.version
 
-export interface UpdateInfo {
-  hasUpdate: boolean
-  latestVersion: string
-  downloadUrl: string
-  body: string
-}
-
-function compareVersions(current: string, latest: string): boolean {
-  const c = current.split('.').map(Number)
-  const l = latest.split('.').map(Number)
-  for (let i = 0; i < Math.max(c.length, l.length); i++) {
-    const ci = c[i] || 0
-    const li = l[i] || 0
-    if (li > ci) return true
-    if (li < ci) return false
-  }
-  return false
-}
-
-export async function checkForUpdate(repo: string): Promise<UpdateInfo> {
-  const url = `https://api.github.com/repos/${repo}/releases/latest`
-  console.log('[checkForUpdate] fetching', url)
-
-  const resp = await fetch(url, {
-    headers: {
-      Accept: 'application/vnd.github.v3+json',
-      'User-Agent': `huahai-ai-image/${APP_VERSION}`,
-    },
+export async function checkForUpdate(){
+  const {id}=await App.getInfo()
+  const preview=id==='com.huahai.aigen.preview'
+  if(!preview && id!=='com.huahai.aigen')throw Error('无法识别安装渠道')
+  const res=await fetch('https://api.github.com/repos/'+REPO+'/releases'+(preview?'?per_page=50':'/latest'),{
+    cache:'no-store',headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(15000)
   })
-
-  console.log('[checkForUpdate] status:', resp.status)
-
-  if (!resp.ok) {
-    throw new Error(`GitHub API 返回 ${resp.status}`)
-  }
-
-  const data = await resp.json()
-  const tag: string = data.tag_name || ''
-  const latestVersion = tag.replace(/^v/, '')
-  const hasUpdate = compareVersions(APP_VERSION, latestVersion)
-
-  // 找到 APK 下载链接
-  const apkAsset = (data.assets || []).find((a: any) =>
-    a.name?.endsWith('.apk'),
-  )
-  const downloadUrl = apkAsset?.browser_download_url || data.html_url || ''
-
-  console.log('[checkForUpdate] result:', { hasUpdate, latestVersion, downloadUrl: !!downloadUrl })
-
-  return { hasUpdate, latestVersion, downloadUrl, body: data.body || '' }
+  if(!res.ok)throw Error('GitHub 请求失败（'+res.status+'）')
+  const data=await res.json()
+  return selectUpdate(preview?data:[data],APP_VERSION,preview)
 }

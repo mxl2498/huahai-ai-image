@@ -1,0 +1,71 @@
+const {chromium}=require('playwright-core'), fs=require('fs'), assert=require('assert')
+;(async()=>{
+const b=await chromium.launch({channel:'chrome'})
+try{
+for(const width of [390,320,768]){
+const p=await b.newPage({isMobile:true,hasTouch:true,viewport:{width,height:width===320?640:844}})
+p.setDefaultTimeout(3500)
+const errors=[],requests=[]
+p.on('pageerror',e=>errors.push(e.message))
+await p.route('**/*',r=>{
+const u=new URL(r.request().url())
+if(u.pathname.endsWith('/generate')){requests.push(r.request().postDataJSON());return r.fulfill({json:{status:'succeeded',results:[{url:'https://local.test/print-0.svg'}]}})}
+if(u.hostname!=='local.test')return r.abort()
+const path='dist'+(u.pathname==='/'?'/index.html':u.pathname)
+return fs.existsSync(path)?r.fulfill({path}):r.abort()
+})
+await p.goto('https://local.test/?apiKey=mock-only')
+
+await p.waitForSelector('#prompt')
+assert.equal(await p.locator('.prints').count(),0)
+const layout=await p.evaluate(()=>[document.querySelector('#prompt').offsetHeight,document.querySelector('.generate').getBoundingClientRect().bottom,document.querySelector('nav').getBoundingClientRect().top,document.body.scrollWidth])
+console.log(width,layout)
+assert(await p.locator(".stage").evaluate(el=>el.offsetHeight)>=160)
+assert(layout[0]<=80 && layout[1]<layout[2] && layout[3]<=width)
+if(process.env.STUDIO_SHOTS)await p.screenshot({path:'../home'+width+'.png'})
+await p.click('[title="生成参数"]')
+assert.equal(await p.locator('.ratios button').filter({hasText:'1:8'}).count(),0)
+await p.click('[aria-label="关闭参数"]')
+await p.click('.model')
+await p.fill('[aria-label="模型名称"]','gemini-nano-banana-3')
+await p.getByText('使用此模型',{exact:true}).click()
+await p.fill('#prompt','横幅')
+for (const ratio of ['1:8','8:1']){
+  await p.click('[title="生成参数"]')
+  await p.getByText(ratio,{exact:true}).click()
+  await p.getByRole('button',{name:'4K',exact:true}).click()
+  await p.getByText('完成',{exact:true}).click()
+  await Promise.all([p.waitForRequest(r=>r.url().endsWith('/generate')),p.click('.generate')])
+  await p.waitForSelector('.latest img')
+  await p.waitForSelector('.stage-image img')
+  assert.equal(requests.at(-1).aspectRatio,ratio)
+  assert.equal(requests.at(-1).imageSize,'4K')
+}
+await p.waitForTimeout(450)
+if(process.env.STUDIO_SHOTS && width===390){
+  await p.click('[title="生成参数"]')
+  await p.getByText('3:4',{exact:true}).click()
+  await p.getByText('完成',{exact:true}).click()
+  await p.fill('#prompt','暮色下的海湾，白帆穿过夕阳的倒影，复古旅行海报风格。')
+  await p.waitForSelector('[role=status]',{state:'hidden',timeout:6000})
+  await p.screenshot({path:'../home-result.png'})
+}
+await p.setInputFiles('.composer input[type=file]', ['public/logo.png','public/print-1.svg'])
+await p.waitForSelector('.stage-pages')
+await p.click('[aria-label="下一张"]')
+await p.click('.stage-switch button:last-child')
+await p.waitForSelector('img[alt="生成结果"]')
+await p.click('.stage-image')
+await p.waitForSelector('.viewer img')
+await p.click('.viewer [aria-label="关闭"]')
+await p.context().setOffline(true)
+await p.getByText('网络已断开，部分功能不可用').waitFor()
+await p.context().setOffline(false)
+await p.getByText('网络已断开，部分功能不可用').waitFor({state:'hidden'})
+assert(!((await p.locator('body').innerText()).includes('网络已恢复')))
+await p.locator('nav button').nth(2).click()
+assert.equal(await p.locator('.prints button').count(),6)
+assert.deepEqual(errors,[])
+}
+}finally{await b.close()}
+})()

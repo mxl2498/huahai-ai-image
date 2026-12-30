@@ -12,9 +12,39 @@ export interface ProviderConfig {
    * - openai（默认）：统一 OpenAI 兼容生图 /v1/images/generations + /v1/images/edits
    * - grsai：GRSAI 专属接口 /v1/api/generate（参数 model/prompt/images/aspectRatio/replyType）
    */
-  apiStyle?: 'openai' | 'grsai'
+  apiStyle?: 'openai' | 'grsai' | 'gemini'
   /** 站点文档支持的模型清单（无 /v1/models 接口时作为内置列表兜底） */
   builtinModels?: string[]
+  /** 能力声明，未填写时按接口类型采用保守默认值 */
+  supportsCustomSize?: boolean
+  supportsCustomRatio?: boolean
+  supportedRatios?: string[]
+  supportedResolutions?: Array<'1k' | '2k' | '4k'>
+}
+
+export interface ImageCapabilities {
+  ratios: string[]
+  supportsCustomSize: boolean
+  supportsCustomRatio: boolean
+  resolutions: Array<'1k' | '2k' | '4k'>
+}
+
+export function getImageCapabilities(settings: { provider: string; model: string; customProviders?: ProviderConfig[] }): ImageCapabilities {
+  const provider = getProviderConfig(settings)
+  const banana = isBanana3(settings.model)
+  const native = provider?.apiStyle === 'gemini'
+  const openai = (provider?.apiStyle ?? 'openai') === 'openai'
+  const long = banana || (native && /banana[-_. ]?2[.]1|3[.]1-flash-image/i.test(settings.model))
+  const standard = (native || banana) ? SUPPORTED_RATIOS.filter(r=>!['2:1','1:2','9:21'].includes(r)) : SUPPORTED_RATIOS
+  const ratios = [...new Set(['auto',...(provider?.supportedRatios?.length ? provider.supportedRatios :
+    [...standard,...(long ? Object.keys(BANANA_LONG) : [])])])].filter(r=>long || !BANANA_LONG[r])
+  const fixed = native && /2[.]5-flash-image/i.test(settings.model)
+  return {
+    ratios,
+    supportsCustomSize: !native && (provider?.supportsCustomSize ?? (openai && !banana)),
+    supportsCustomRatio: !native && (provider?.supportsCustomRatio ?? (openai && !banana)),
+    resolutions: fixed ? ['1k'] : provider?.supportedResolutions?.length ? provider.supportedResolutions : ['1k','2k','4k'],
+  }
 }
 
 /** 默认供应商（可删除，但恢复出厂即还原）。model 留空：不预设默认模型，由用户拉取或手动输入 */
@@ -23,7 +53,7 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
     key: 'grsai',
     label: 'GRSAI',
     baseUrl: 'https://grsaiapi.com',
-    // GRSAI 未开放模型列表接口：默认 gpt-image-2，其他模型由用户手动输入
+    // 默认模型可通过模型列表或手动输入修改
     model: 'gpt-image-2',
     isAsync: false,
     apiStyle: 'grsai',
@@ -42,7 +72,7 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
  * 获取当前供应商的完整配置（默认项 + 用户自定义项合并）
  */
 export function getProviderConfig(settings: { provider: string; customProviders?: ProviderConfig[] }): ProviderConfig | undefined {
-  const all = [...DEFAULT_PROVIDERS, ...(settings.customProviders || [])]
+  const all = getAllProviders(settings.customProviders)
   return all.find((p) => p.key === settings.provider)
 }
 
@@ -54,13 +84,24 @@ export function getAllProviders(customProviders?: ProviderConfig[]): ProviderCon
 }
 
 // ===== 设置 =====
+export const MAX_CONCURRENCY = 8
+export function concurrencyLimit(value:unknown):number {
+  return typeof value==='number' && Number.isInteger(value) && value>=1 && value<=MAX_CONCURRENCY ? value : 2
+}
+
 export interface AppSettings {
+  maxConcurrency: number
+  accent?: 'orange' | 'blue' | 'jade'
+  assistantProvider?: string
+  assistantModel?: string
   /** 当前供应商 key */
   provider: string
   baseUrl: string
   apiKey: string
   /** 各供应商独立保存的 API Key（key → provider key） */
   providerKeys: Record<string, string>
+  providerModels?: Record<string,string>
+  multiMode?: "native" | "collage"
   /** 用户自定义/修改过的供应商 */
   customProviders: ProviderConfig[]
   model: string
@@ -75,13 +116,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: '',
   providerKeys: {},
   customProviders: [],
-  model: '',
+  model: 'gpt-image-2',
   timeout: 300,
+  maxConcurrency: 2,
   updateRepo: 'mxl2498/huahai-ai-image',
 }
 
 // ===== 任务参数 =====
+export interface PrintSpec { width:number; height:number; dpi:number }
 export interface TaskParams {
+  exclude?: string
+  print?: PrintSpec
   size: string
   resolution: '1k' | '2k' | '4k'
   quality: 'auto' | 'low' | 'medium' | 'high'
@@ -104,7 +149,14 @@ export const DEFAULT_PARAMS: TaskParams = {
 }
 
 // ===== 输入图片 =====
+export type RegionMode = 'pair' | 'marked' | 'mask'
+export interface RegionOptions {
+  regionMode?: RegionMode
+  lockOutside?: boolean
+}
+
 export interface InputImage {
+  markedRegion?: boolean
   id: string
   dataUrl: string
   /** 上传后服务端返回的 URL */
@@ -131,7 +183,23 @@ export interface PhotoLibraryImage {
 // ===== 任务记录 =====
 export type TaskStatus = 'submitted' | 'in_progress' | 'completed' | 'failed'
 
+export const MAX_BATCH = 32
+
 export interface TaskRecord {
+  batchId?: string
+  favorite?: boolean
+  parentId?: string
+  history?: string[]
+  job?: RegionOptions & {
+    model: string
+    baseUrl: string
+    mode: 'async' | 'grsai' | 'openai' | 'gemini'
+    inputs: InputImage[]
+    mask?: string
+    collage: boolean
+    timeout: number
+  }
+  uncertain?: boolean
   id: string
   remoteTaskId?: string
   prompt: string
@@ -282,3 +350,15 @@ export const SUPPORTED_RATIOS = [
   'auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5',
   '16:9', '9:16', '2:1', '1:2', '21:9', '9:21',
 ]
+
+export function isBanana3(model: string) {
+  return /banana[\s._-]*3(?!\d)/i.test(model)
+}
+
+// Nano Banana 3 pixel equivalents for adapters accepting only WxH.
+export const BANANA_LONG: Record<string,Record<string,string>> = {
+  '1:4': {'1k':'512x2048', '2k':'1024x4096', '4k':'2048x8192'},
+  '4:1': {'1k':'2048x512', '2k':'4096x1024', '4k':'8192x2048'},
+  '1:8': {'1k':'352x2816', '2k':'704x5632', '4k':'1408x11264'},
+  '8:1': {'1k':'2816x352', '2k':'5632x704', '4k':'11264x1408'},
+}

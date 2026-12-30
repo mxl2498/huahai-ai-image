@@ -1,109 +1,63 @@
-import { useState, useEffect } from 'react'
-import { checkForUpdate, type UpdateInfo } from '../lib/version'
+import { useState, useEffect, useRef } from 'react'
+import { checkForUpdate, APP_VERSION } from '../lib/version'
+import type { UpdateInfo } from '../lib/updates'
 import { isNative } from '../lib/platform'
 import { Installer } from '../lib/native'
 import { useStore } from '../store'
 
-/** 自动更新仓库（写死，不在设置中显示） */
-const UPDATE_REPO = 'mxl2498/huahai-ai-image'
-
-export default function UpdateBanner() {
-  const [info, setInfo] = useState<UpdateInfo | null>(null)
-  const [dismissed, setDismissed] = useState(false)
-  const [downloading, setDownloading] = useState(false)
-  const showToast = useStore((s) => s.showToast)
-
-  useEffect(() => {
-    if (!isNative()) return
-    checkForUpdate(UPDATE_REPO).then((result) => {
-      if (result?.hasUpdate) setInfo(result)
-    }).catch((err) => {
-      console.warn('[UpdateBanner] check failed:', err)
-    })
-  }, [])
-
-  const handleDownload = async () => {
-    if (!info) return
-
-    if (!isNative()) {
-      window.open(info.downloadUrl, '_blank')
-      return
+export default function UpdateBanner(){
+  const [info,setInfo]=useState<UpdateInfo|null>(null)
+  const [busy,setBusy]=useState(false)
+  const dialog=useRef<HTMLDialogElement>(null)
+  const toast=useStore(s=>s.showToast)
+  useEffect(()=>{
+    let live=true
+    let pending:ReturnType<typeof checkForUpdate>|undefined
+    async function check(manual=false){
+      if(!isNative()){
+        if(manual)window.open('https://github.com/mxl2498/huahai-ai-image/releases','_blank','noopener')
+        return
+      }
+      try{
+        if(manual)toast('正在检查更新…','info')
+        pending ??= checkForUpdate()
+        const update=await pending
+        if(!live)return
+        if(update && (manual || Date.now()>Number(localStorage.getItem('later:'+update.version))))setInfo(update)
+        else if(manual)toast('当前渠道暂无可安装的更新','info')
+      }catch(e){
+        if(manual && live)toast(e instanceof Error?e.message:'检查失败，请稍后重试','error')
+      }finally{pending=undefined}
     }
-
-    if (!info.downloadUrl) {
-      showToast('无下载链接', 'error')
-      return
-    }
-
-    setDownloading(true)
-    try {
-      showToast('正在下载...', 'info')
-      const { Filesystem, Directory } = await import('@capacitor/filesystem')
-
-      const resp = await fetch(info.downloadUrl)
-      if (!resp.ok) throw new Error(`下载失败: HTTP ${resp.status}`)
-
-      const blob = await resp.blob()
-      console.log('[UpdateBanner] downloaded', blob.size, 'bytes')
-
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onloadend = () => resolve((reader.result as string).split(',')[1])
-        reader.onerror = reject
-        reader.readAsDataURL(blob)
-      })
-
-      const path = `huahai-ai-image-${info.latestVersion}.apk`
-      const written = await Filesystem.writeFile({
-        path,
-        data: base64,
-        directory: Directory.Cache,
-      })
-
-      console.log('[UpdateBanner] written to:', written.uri)
-      showToast('正在安装...', 'info')
-      await Installer.installApk({ filePath: written.uri })
-    } catch (e) {
-      console.error('[UpdateBanner] update failed:', e)
-      showToast(`更新失败: ${e instanceof Error ? e.message : '未知错误'}`, 'error')
-    } finally {
-      setDownloading(false)
-    }
+    const manual=()=>void check(true)
+    window.addEventListener('studio-check-update',manual)
+    void check()
+    return ()=>{live=false;window.removeEventListener('studio-check-update',manual)}
+  },[toast])
+  useEffect(()=>{if(info)dialog.current?.showModal()},[info])
+  if(!info)return null
+  const later=()=>{
+    localStorage.setItem('later:'+info.version,String(Date.now()+86400000))
+    setInfo(null)
   }
-
-  if (!info || dismissed) return null
-
-  return (
-    <div className="fixed top-0 left-0 right-0 z-[80] animate-slide-down-in">
-      <div
-        className="mx-auto max-w-lg px-4 pt-3 pb-3"
-        style={{ paddingTop: 'calc(0.75rem + var(--safe-top))' }}
-      >
-        <div className="flex items-center gap-3 bg-gradient-to-r from-orange-500 to-red-500 text-white px-4 py-3 rounded-2xl shadow-lg shadow-orange-500/30">
-          <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-          </svg>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium">发现新版本 v{info.latestVersion}</p>
-            <p className="text-xs text-orange-100 truncate">点击下载更新</p>
-          </div>
-          <button
-            onClick={handleDownload}
-            disabled={downloading}
-            className="flex-shrink-0 px-3 py-1.5 bg-white/20 hover:bg-white/30 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
-          >
-            {downloading ? '下载中...' : '更新'}
-          </button>
-          <button
-            onClick={() => setDismissed(true)}
-            className="flex-shrink-0 p-1 hover:bg-white/20 rounded-lg transition-colors"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-      </div>
+  async function install(){
+    if(!info||busy)return
+    setBusy(true)
+    try{
+      await Installer.installApk(info)
+      setInfo(null)
+    }catch(e){
+      setInfo(null)
+      toast(e instanceof Error?e.message:'更新失败，请稍后重试','error')
+    }finally{setBusy(false)}
+  }
+  return <dialog ref={dialog} className="count-dialog" onCancel={e=>{e.preventDefault();if(!busy)later()}}>
+    <strong>发现新版本 v{info.version}</strong>
+    <p>当前 v{APP_VERSION} · {(info.size/1048576).toFixed(1)} MB</p>
+    {info.notes && <p className="whitespace-pre-wrap break-words max-h-44 overflow-auto">{info.notes}</p>}
+    <div className="choices">
+      <button disabled={busy} onClick={later}>明天提醒</button>
+      <button type="submit" disabled={busy} onClick={install}>{busy?'下载校验中…':'立即更新'}</button>
     </div>
-  )
+  </dialog>
 }

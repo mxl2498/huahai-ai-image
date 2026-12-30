@@ -1,6 +1,6 @@
 import type { AppSettings, ImageGenerationResponse, TaskQueryResponse, TaskParams, UploadImageResponse } from '../types'
-import { RESOLUTION_MAP, getProviderConfig } from '../types'
-import { ratioToPixels } from './size'
+import { RESOLUTION_MAP, getProviderConfig, isBanana3 } from '../types'
+import { requestPixels, sizeError } from './size'
 
 export function normalizeBaseUrl(url: string): string {
   return url.replace(/\/+$/, '')
@@ -35,7 +35,7 @@ export async function uploadImage(
     let errorMsg = `上传失败：HTTP ${response.status}`
     try {
       const errJson = await response.json()
-      if (errJson.error?.message) errorMsg = errJson.error.message
+      if (errJson.error?.message) errorMsg = `HTTP ${response.status} ${errJson.error.message}`
     } catch {
       /* ignore */
     }
@@ -60,10 +60,12 @@ export async function submitGeneration(
   imageUrls: string[],
   maskUrl?: string,
 ): Promise<string> {
+  const invalid=sizeError(settings,params.size,params.resolution)
+  if(invalid)throw Error(invalid)
   const body: Record<string, unknown> = {
     model: settings.model,
     prompt: prompt.trim(),
-    size: params.size,
+    size: requestPixels(settings,params.size,params.resolution),
     quality: params.quality,
     output_format: params.output_format,
     moderation: params.moderation,
@@ -95,7 +97,7 @@ export async function submitGeneration(
     body.mask_url = maskUrl
   }
 
-  const response = await fetch(`${normalizeBaseUrl(settings.baseUrl)}/v1/images/generations`, {
+  const response = await submitOnce(`${normalizeBaseUrl(settings.baseUrl)}/v1/images/generations`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${settings.apiKey}`,
@@ -103,7 +105,7 @@ export async function submitGeneration(
       'Cache-Control': 'no-store',
     },
     body: JSON.stringify(body),
-  })
+  }, (settings.timeout || 300) * 1000)
 
   if (!response.ok) {
     let errorMsg = `HTTP ${response.status}`
@@ -111,7 +113,7 @@ export async function submitGeneration(
     try {
       const errJson = await response.json()
       if (errJson.error?.message) {
-        errorMsg = errJson.error.message
+        errorMsg = `HTTP ${response.status} ${errJson.error.message}`
       } else {
         errorBody = JSON.stringify(errJson)
       }
@@ -120,7 +122,7 @@ export async function submitGeneration(
     }
     if (!errorMsg.startsWith('HTTP') && errorBody) {
       const clean = errorBody.trim()
-      if (clean.length > 0 && clean.length < 200) errorMsg = clean
+      if (clean.length > 0 && clean.length < 200) errorMsg = `HTTP ${response.status} ${clean}`
     }
     console.error('[submitGeneration] error', { status: response.status, statusText: response.statusText, errorMsg })
     throw new Error(errorMsg)
@@ -148,9 +150,10 @@ export async function queryTask(
   taskId: string,
 ): Promise<TaskQueryResponse['data']> {
   const response = await fetch(
-    `${normalizeBaseUrl(settings.baseUrl)}/v1/tasks/${taskId}?language=zh`,
+    `${normalizeBaseUrl(settings.baseUrl)}/v1/tasks/${encodeURIComponent(taskId)}?language=zh`,
     {
       method: 'GET',
+      signal: AbortSignal.timeout(30000),
       headers: {
         Authorization: `Bearer ${settings.apiKey}`,
         'Cache-Control': 'no-store',
@@ -162,7 +165,7 @@ export async function queryTask(
     let errorMsg = `HTTP ${response.status}`
     try {
       const errJson = await response.json()
-      if (errJson.error?.message) errorMsg = errJson.error.message
+      if (errJson.error?.message) errorMsg = `HTTP ${response.status} ${errJson.error.message}`
     } catch {
       /* ignore */
     }
@@ -272,12 +275,12 @@ async function parseSyncResponse(
       // 尝试解析 JSON 错误消息
       try {
         const errJson = JSON.parse(errorBody)
-        if (errJson.error?.message) errorMsg = errJson.error.message
+        if (errJson.error?.message) errorMsg = `HTTP ${response.status} ${errJson.error.message}`
       } catch {
         // 非 JSON 响应（如 DM-Fox 的纯文本错误）→ 直接用响应体作为错误信息
         const clean = errorBody.trim()
         if (clean && clean.length > 0 && clean.length < 200) {
-          errorMsg = clean
+          errorMsg = `HTTP ${response.status} ${clean}`
         }
       }
     } catch {
@@ -306,20 +309,14 @@ async function parseSyncResponse(
     }
 
     if (item.b64_json) {
-      const prefix = item.b64_json.startsWith('data:') ? '' : `data:${mime};base64,`
+      const actual = item.b64_json.startsWith('iVBOR') ? 'image/png' :
+        item.b64_json.startsWith('/9j/') ? 'image/jpeg' : item.b64_json.startsWith('UklG') ? 'image/webp' : mime
+      const prefix = item.b64_json.startsWith('data:') ? '' : `data:${actual};base64,`
       images.push(`${prefix}${item.b64_json}`)
       continue
     }
     if (item.url && /^https?:\/\//i.test(item.url)) {
-      const resp = await fetch(item.url, { cache: 'no-store' })
-      const blob = await resp.blob()
-      const dataUrl = await new Promise<string>((res, rej) => {
-        const reader = new FileReader()
-        reader.onload = () => res(reader.result as string)
-        reader.onerror = rej
-        reader.readAsDataURL(blob)
-      })
-      images.push(dataUrl)
+      images.push(await fetchImageAsDataUrl(item.url))
     }
   }
 
@@ -330,72 +327,18 @@ async function parseSyncResponse(
   return { images, revisedPrompt, usage: payload.usage }
 }
 
-/**
- * 带超时和自动重试的 fetch（网络错误最多重试 3 次，指数退避）
- * 有 AbortController → 服务端能感知客户端断开，避免代理层 502
- */
-async function fetchWithRetry(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
-): Promise<Response> {
-  const maxAttempts = 3
-  let lastErr: unknown
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
-
-    try {
-      const response = await fetch(url, {
-        ...init,
-        signal: controller.signal,
-      })
-      // 记录非 OK 响应用于诊断
-      if (!response.ok) {
-        console.warn('[fetchWithRetry] non-OK response', { url, status: response.status, statusText: response.statusText, attempt })
-      }
-      return response
-    } catch (err) {
-      lastErr = err
-      // 只有网络错误才重试，HTTP 错误不重试
-      if (err instanceof TypeError || (err instanceof DOMException && err.name === 'AbortError')) {
-        if (attempt < maxAttempts) {
-          const delay = Math.min(1000 * Math.pow(2, attempt), 10000) // 2s → 4s → 8s
-          await new Promise((r) => setTimeout(r, delay))
-          continue
-        }
-      }
-      throw err
-    } finally {
-      clearTimeout(timer)
-    }
+// 服务端可能已接受计费请求，即使客户端没有收到响应也不能自动重发。
+async function submitOnce(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } catch (err) {
+    const reason = controller.signal.aborted ? '请求超时' : '连接中断'
+    throw new Error(reason + '，请先在供应商平台确认是否已生成，再决定是否重试。')
+  } finally {
+    clearTimeout(timer)
   }
-
-  throw lastErr
-}
-
-/**
- * 带重试但无超时的 fetch（用于长时间请求）
- * 不使用 AbortController，依赖 CapacitorHttp 原生层保持连接
- * APP 切后台时原生 HTTP 层继续工作，WebView 恢复后 promise 自然 resolve
- * 注意：仅用于非 DM-Fox 场景；DM-Fox 需要 AbortController 避免代理 502
- */
-async function fetchWithRetryNoTimeout(url: string, init: RequestInit): Promise<Response> {
-  const maxAttempts = 3
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await fetch(url, init)
-    } catch (err) {
-      const isNetwork = err instanceof TypeError || (err instanceof DOMException && err.name === 'AbortError')
-      if (attempt < maxAttempts && isNetwork) {
-        await new Promise((r) => setTimeout(r, 2000 * attempt))
-        continue
-      }
-      throw err
-    }
-  }
-  throw new Error('请求失败')
 }
 
 /**
@@ -404,21 +347,28 @@ async function fetchWithRetryNoTimeout(url: string, init: RequestInit): Promise<
  * - apiStyle=grsai：走 GRSAI 专属接口 POST /v1/api/generate
  * - apiStyle=openai（默认）：OpenAI 兼容
  *   - 文生图：POST /v1/images/generations（JSON body）
- *   - 图生图：POST /v1/images/edits（multipart/form-data，首张参考图 + 可选遮罩）
+ *   - 图生图：POST /v1/images/edits（multipart/form-data，独立参考图 + 可选遮罩）
  */
 export async function submitGenerationSync(
   settings: AppSettings,
   prompt: string,
   params: TaskParams,
-  /** 输入图片的 base64 data URL 列表（首张用于 edits，多余忽略） */
+  /** 输入图片的 base64 data URL 列表（按选择顺序提交） */
   inputImageDataUrls?: string[],
   /** 遮罩图 data URL（仅 edits 模式有效） */
   maskDataUrl?: string,
+  tracking?: Tracking,
 ): Promise<import('../types').SyncGenerationResult> {
+  const invalid=sizeError(settings,params.size,params.resolution)
+  if(invalid && !tracking?.id)throw Error(invalid)
+  if(getProviderConfig(settings)?.apiStyle==='gemini'){
+    if(maskDataUrl)throw Error('Gemini 原生接口请使用标注图改图')
+    return generateGemini(settings,prompt,params,inputImageDataUrls || [])
+  }
   // GRSAI 专属接口
   const cfg = getProviderConfig({ provider: settings.provider, customProviders: settings.customProviders })
   if (cfg?.apiStyle === 'grsai') {
-    return generateGrsai(settings, prompt, params, inputImageDataUrls)
+    return generateGrsai(settings, prompt, params, inputImageDataUrls, tracking)
   }
 
   const mimeMap: Record<string, string> = {
@@ -428,16 +378,11 @@ export async function submitGenerationSync(
   }
   const mime = mimeMap[params.output_format] || 'image/png'
 
-  // size 必须为 WxH 像素格式（如 "1024x1024"）；auto/无法解析时按分辨率回退到 1:1
-  let resolvedSize = ratioToPixels(params.size, params.resolution) || params.size
-  if (!/^\d+\s*[xX×]\s*\d+$/.test(resolvedSize)) {
-    const tier = (params.resolution as '1k' | '2k' | '4k') || '1k'
-    resolvedSize = RESOLUTION_MAP['1:1']?.[tier] || RESOLUTION_MAP['1:1']['1k'] || '1024x1024'
-  }
+  const resolvedSize = requestPixels(settings,params.size,params.resolution)
 
   const hasInput = inputImageDataUrls && inputImageDataUrls.length > 0
-  // 同步请求超时：600s（比用户设置的 timeout 更宽松，避免代理层超时中断）
-  const timeoutMs = 600_000
+
+  const timeoutMs = (settings.timeout || 300) * 1000
 
   // Capacitor 环境下没有 Vite proxy，需要直连
   const isCapacitor = !!(window as any).Capacitor?.isNativePlatform?.()
@@ -449,13 +394,16 @@ export async function submitGenerationSync(
     // 路径 A — 图生图：POST /v1/images/edits（multipart/form-data）
     const apiUrl = syncUrl('images/edits')
     const formData = new FormData()
-    const imageBlob = dataUrlToBlob(inputImageDataUrls[0])
-    console.log('[submitGenerationSync:edits]', { apiUrl, imageSize: imageBlob.size, imageType: imageBlob.type, hasMask: !!maskDataUrl, timeoutMs })
-    formData.append('image', imageBlob, 'input.png')
+    inputImageDataUrls.forEach((url, index) => {
+      const blob = dataUrlToBlob(url)
+      const ext = blob.type.split('/')[1] || 'png'
+      formData.append(inputImageDataUrls.length > 1 ? 'image[]' : 'image', blob, `input-${index+1}.${ext}`)
+    })
     formData.append('prompt', prompt.trim())
     formData.append('model', settings.model)
     formData.append('n', String(params.n || 1))
     formData.append('size', resolvedSize)
+    if (params.output_format && params.output_format !== 'png') formData.append('output_format',params.output_format)
     if (params.quality && params.quality !== 'auto') {
       formData.append('quality', params.quality)
     }
@@ -465,7 +413,7 @@ export async function submitGenerationSync(
 
     try {
       return parseSyncResponse(
-        await fetchWithRetry(apiUrl, {
+        await submitOnce(apiUrl, {
           method: 'POST',
           headers: { Authorization: `Bearer ${settings.apiKey}` },
           body: formData,
@@ -484,14 +432,15 @@ export async function submitGenerationSync(
     model: settings.model,
     prompt: prompt.trim(),
     size: resolvedSize,
+    ...(params.output_format && params.output_format !== 'png' ? {output_format:params.output_format} : {}),
     quality: params.quality,
     n: params.n || 1,
   })
-  console.log('[submitGenerationSync:generations]', { apiUrl, body: reqBody, timeoutMs, isCapacitor: isCapacitor })
+  console.log('[submitGenerationSync:generations]', { apiUrl, timeoutMs, isCapacitor: isCapacitor })
 
   try {
     return parseSyncResponse(
-      await fetchWithRetry(apiUrl, {
+      await submitOnce(apiUrl, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${settings.apiKey}`,
@@ -523,7 +472,7 @@ export async function queryBalance(settings: AppSettings): Promise<import('../ty
     let errorMsg = `HTTP ${response.status}`
     try {
       const errJson = await response.json()
-      if (errJson.error?.message) errorMsg = errJson.error.message
+      if (errJson.error?.message) errorMsg = `HTTP ${response.status} ${errJson.error.message}`
     } catch {
       /* ignore */
     }
@@ -537,17 +486,15 @@ export async function queryBalance(settings: AppSettings): Promise<import('../ty
  * 将远程图片 URL 转为 data URL（用于本地预览）
  */
 export async function fetchImageAsDataUrl(url: string): Promise<string> {
-  const response = await fetch(url, { cache: 'no-store' })
+  const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(90000) })
   if (!response.ok) {
     throw new Error(`图片下载失败：HTTP ${response.status}`)
   }
   const blob = await response.blob()
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result as string)
-    reader.onerror = reject
-    reader.readAsDataURL(blob)
-  })
+  if (!blob.size || /^(text\/|application\/(?:json|xml|.*\+json))/i.test(blob.type)) {
+    throw new Error('下载内容为空或不是图片')
+  }
+  return blobToDataUrl(blob)
 }
 
 // ===== 模型列表 =====
@@ -565,7 +512,27 @@ export interface ModelsResult {
  */
 export async function fetchModels(settings: AppSettings): Promise<ModelsResult> {
   const base = normalizeBaseUrl(settings.baseUrl)
+  if(getProviderConfig(settings)?.apiStyle==='gemini'){
+    const raw:string[]=[]
+    let token=''
+    const seen=new Set<string>()
+    do {
+      seen.add(token)
+      const url=geminiBase(base)+'/models?pageSize=100'+(token?'&pageToken='+encodeURIComponent(token):'')
+      const response=await fetch(url,{headers:{'x-goog-api-key':settings.apiKey},signal:AbortSignal.timeout(20000)})
+      if(!response.ok)throw Error('HTTP '+response.status)
+      const page=await response.json()
+      for(const m of page.models || []){
+        if(typeof m.name==='string' && (!m.supportedGenerationMethods || m.supportedGenerationMethods.includes('generateContent')))
+          raw.push(m.name.replace(/^models\//,''))
+      }
+      token=page.nextPageToken || ''
+    }while(token && raw.length<1000 && !seen.has(token) && seen.size<20)
+    if(!raw.length)throw Error('未获取到可用模型')
+    return {raw,models:raw.map(id=>({id,label:id}))}
+  }
   const response = await fetch(`${base}/v1/models`, {
+    signal: AbortSignal.timeout(20000),
     method: 'GET',
     headers: {
       Authorization: `Bearer ${settings.apiKey}`,
@@ -577,7 +544,7 @@ export async function fetchModels(settings: AppSettings): Promise<ModelsResult> 
     let errorMsg = `获取模型列表失败：HTTP ${response.status}`
     try {
       const errJson = await response.json()
-      if (errJson.error?.message) errorMsg = errJson.error.message
+      if (errJson.error?.message) errorMsg = `HTTP ${response.status} ${errJson.error.message}`
     } catch {
       /* ignore */
     }
@@ -624,72 +591,71 @@ interface GrsaiResult {
  * 参数：model / prompt / images[]（base64 或 url）/ aspectRatio（比例或像素值）/ replyType（json|stream|async）
  * replyType=json 同步返回最终结果；若返回 running 则轮询 /v1/api/result?id= 查询
  */
+interface Tracking {
+  id?: string
+  save: (id: string, progress?: number) => Promise<void>
+}
+
 export async function generateGrsai(
   settings: AppSettings,
   prompt: string,
   params: TaskParams,
   inputImageDataUrls?: string[],
+  tracking?: Tracking,
 ): Promise<import('../types').SyncGenerationResult> {
   const base = normalizeBaseUrl(settings.baseUrl)
 
-  // aspectRatio：优先用用户选择的像素/比例；auto 时按分辨率映射 1:1 像素值
-  let aspectRatio = params.size !== 'auto' ? params.size : ''
-  if (!aspectRatio) {
-    const tier = (params.resolution as '1k' | '2k' | '4k') || '1k'
-    aspectRatio = RESOLUTION_MAP['1:1']?.[tier] || 'auto'
-  }
+  // Banana 3 专属接口优先传比例和清晰度，其他 GRSAI 模型沿用像素兼容格式。
+  const banana3 = isBanana3(settings.model)
+  const tier = (params.resolution as '1k' | '2k' | '4k') || '1k'
+  const aspectRatio = params.size === 'auto'
+    ? (banana3 ? 'auto' : RESOLUTION_MAP['1:1']?.[tier] || 'auto')
+    : params.size
 
   const body: Record<string, unknown> = {
     model: settings.model,
     prompt: prompt.trim(),
     images: inputImageDataUrls || [],
     aspectRatio,
-    replyType: 'json',
-  }
-
-  console.log('[generateGrsai]', { url: `${base}/v1/api/generate`, model: settings.model, aspectRatio, images: (inputImageDataUrls || []).length })
-
-  const res = await fetch(`${base}/v1/api/generate`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${settings.apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  })
-
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`
-    try {
-      const j = await res.json()
-      msg = j?.error?.message || j?.error || JSON.stringify(j).slice(0, 200)
-    } catch { /* ignore */ }
-    throw new Error(msg)
+    ...(banana3 ? {imageSize:tier.toUpperCase()} : {}),
+    replyType: tracking ? 'async' : 'json',
   }
 
   let j: GrsaiResult
-  try {
-    j = (await res.json()) as GrsaiResult
-  } catch {
-    throw new Error('接口返回无法解析')
+  if (tracking?.id) {
+    j = { status: 'running', id: tracking.id }
+  } else {
+    const res = await submitOnce(`${base}/v1/api/generate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${settings.apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }, (settings.timeout || 300) * 1000)
+    if (!res.ok) {
+      const error = await res.json().catch(() => null)
+      throw new Error('HTTP ' + res.status + ' ' + (error?.error?.message || error?.message || ''))
+    }
+    j = await res.json()
+    if (j.id && tracking) await tracking.save(j.id)
   }
 
   // 异步（running）：轮询查询接口
-  if (j.status === 'running' && j.id) {
+  if (j.id && !['succeeded','failed','violation'].includes(j.status || '') && !j.results?.length) {
     const deadline = Date.now() + (settings.timeout || 300) * 1000
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 3000))
       const q = await fetch(`${base}/v1/api/result?id=${encodeURIComponent(j.id!)}`, {
         headers: { Authorization: `Bearer ${settings.apiKey}` },
-      })
-      if (!q.ok) continue
+        signal: AbortSignal.timeout(Math.max(1,Math.min(30000,deadline-Date.now()))),
+      }).catch(() => null)
+      if (!q || q.status === 429 || q.status >= 500) continue
+      if (!q.ok) throw new Error(`查询任务 ${j.id} 失败（HTTP ${q.status}）`)
       const qj = (await q.json().catch(() => null)) as GrsaiResult | null
       if (!qj) continue
       if (qj.status === 'succeeded') { j = qj; break }
       if (qj.status === 'failed' || qj.status === 'violation') {
         throw new Error(qj.error || '生成失败')
       }
-      console.log('[generateGrsai] polling:', qj.status, qj.progress ?? '')
+      if (qj.progress != null) await tracking?.save(j.id!, Number(qj.progress))
     }
     if (j.status !== 'succeeded') throw new Error(`任务超时（${settings.timeout}秒）`)
   }
@@ -705,8 +671,7 @@ export async function generateGrsai(
   const images: string[] = []
   for (const url of urls) {
     try {
-      const blob = await (await fetch(url, { cache: 'no-store' })).blob()
-      images.push(await blobToDataUrl(blob))
+      images.push(await fetchImageAsDataUrl(url))
     } catch { /* skip */ }
   }
   if (!images.length) throw new Error('图片下载失败')
@@ -720,4 +685,55 @@ function blobToDataUrl(blob: Blob): Promise<string> {
     reader.onerror = reject
     reader.readAsDataURL(blob)
   })
+}
+
+
+function geminiBase(url:string){
+  const root=normalizeBaseUrl(url)
+  return /\/v1(beta)?$/.test(root)?root:root+'/v1beta'
+}
+
+async function geminiContent(settings:AppSettings,prompt:string,inputs:string[],generationConfig:object){
+  const model=settings.model.replace(/^models\//,'')
+  const parts:unknown[]=inputs.map(url=>{
+    const match=/^data:(image\/[\w.+-]+);base64,(.+)$/.exec(url)
+    if(!match)throw Error('Gemini 参考图需为本地图片')
+    return {inlineData:{mimeType:match[1],data:match[2]}}
+  })
+  if(prompt.trim())parts.push({text:prompt.trim()})
+  const url=geminiBase(settings.baseUrl)+'/models/'+encodeURIComponent(model)+':generateContent'
+  const response=await submitOnce(url,{
+    method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':settings.apiKey},
+    body:JSON.stringify({contents:[{role:'user',parts}],generationConfig})
+  },(settings.timeout||300)*1000)
+  const data=await response.json().catch(()=>null)
+  if(!response.ok)throw Error('HTTP '+response.status+' '+(data?.error?.message||''))
+  return data
+}
+
+export async function geminiText(settings:AppSettings,prompt:string,inputs:string[]){
+  const data=await geminiContent(settings,prompt,inputs,{responseModalities:['TEXT']})
+  const parts: {thought?:boolean;text?:string}[]=data?.candidates?.[0]?.content?.parts || []
+  const text=parts.filter(p=>!p.thought && p.text).map(p=>p.text).join('').trim()
+  if(!text)throw Error('Gemini 未返回文本，请检查助手模型')
+  return text
+}
+
+async function generateGemini(settings:AppSettings,prompt:string,params:TaskParams,inputs:string[]){
+  const imageConfig={
+    ...(params.size!=='auto'?{aspectRatio:params.size}:{}),
+    ...(/2[.]5-flash-image/i.test(settings.model)?{}:{imageSize:params.resolution.toUpperCase()})
+  }
+  const data=await geminiContent(settings,prompt,inputs,{responseModalities:['TEXT','IMAGE'],imageConfig})
+  const images:string[]=[]
+  for(const candidate of data?.candidates || []){
+    for(const part of candidate.content?.parts || []){
+      if(part.thought)continue
+      const blob=part.inlineData || part.inline_data
+      const mime=blob?.mimeType || blob?.mime_type || 'image/png'
+      if(blob?.data && /^image\//.test(mime))images.push('data:'+mime+';base64,'+blob.data)
+    }
+  }
+  if(!images.length)throw Error('Gemini 未返回图片，请核对模型是否支持生图或调整提示词')
+  return {images}
 }

@@ -1,11 +1,11 @@
-﻿import { useEffect, useState, useMemo, useRef, useCallback } from 'react'
+import { useEffect, useState, useMemo, useRef, useCallback } from 'react'
 import { useStore, reuseConfig, removeTask, upscaleImage, retryTask } from '../store'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { isNative } from '../lib/platform'
 import { downloadImage, hapticImpact, hapticNotification } from '../lib/native'
 
-export default function DetailModal() {
+export default function DetailModal({ onReuse }: { onReuse: () => void }) {
   const tasks = useStore((s) => s.tasks)
   const detailTaskId = useStore((s) => s.detailTaskId)
   const setDetailTaskId = useStore((s) => s.setDetailTaskId)
@@ -115,6 +115,7 @@ export default function DetailModal() {
 
   const handleReuse = () => {
     reuseConfig(task)
+    onReuse()
     setDetailTaskId(null)
   }
 
@@ -273,7 +274,7 @@ export default function DetailModal() {
           {/* 左上角参数标签 */}
           <div className="absolute top-3 left-3 flex flex-wrap gap-1">
             <span className="bg-black/40 text-white text-[10px] px-2 py-0.5 rounded-full backdrop-blur-sm">
-              {task.params.size} {task.params.resolution}
+              {task.params.size === 'auto' ? '自动' : task.params.size} · {task.params.resolution?.toUpperCase()}
             </span>
             {task.params.quality !== 'auto' && (
               <span className="bg-black/40 text-white text-[10px] px-2 py-0.5 rounded-full backdrop-blur-sm">
@@ -399,6 +400,8 @@ export default function DetailModal() {
           </div>
 
           {/* 错误信息 */}
+          {task.params.print && <p className="mb-3 text-sm">成品　{task.params.print.width} × {task.params.print.height} cm · {task.params.print.dpi} DPI</p>}
+          {task.remoteTaskId && <div className="mb-3 text-xs text-gray-500 break-all select-text">远程任务编号　{task.remoteTaskId}</div>}
           {task.status === 'failed' && task.error && (
             <div className="mb-4 p-3 bg-red-50 border border-red-100 rounded-xl">
               <div className="flex items-start gap-2">
@@ -478,12 +481,12 @@ export default function DetailModal() {
               <button
                 onClick={() => { retryTask(task.id); setDetailTaskId(null) }}
                 className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium bg-orange-50 text-orange-600 hover:bg-orange-100 transition-colors"
-                title="重试生成"
+                title={task.remoteTaskId ? "继续查询" : "重新生成"}
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                 </svg>
-                重试
+                {task.remoteTaskId ? '继续查询' : '重新生成'}
               </button>
             )}
             <button

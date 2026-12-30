@@ -9,9 +9,8 @@ const config: CapacitorConfig = {
       enabled: true,
     },
     StatusBar: {
-      backgroundColor: '#ffffff',
       style: 'LIGHT',
-      overlaysWebView: false,
+      overlaysWebView: true,
     },
   },
   server: {

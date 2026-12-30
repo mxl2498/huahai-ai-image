@@ -15,7 +15,13 @@ function openDB(): Promise<IDBDatabase> {
   })
 }
 
-export async function saveTasks<T>(tasks: T[]): Promise<void> {
+let writes = Promise.resolve()
+export function saveTasks<T>(tasks: T[]): Promise<void> {
+  const pending = writes.then(() => writeTasks(tasks))
+  writes = pending.catch(() => {})
+  return pending
+}
+async function writeTasks<T>(tasks: T[]): Promise<void> {
   const db = await openDB()
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')

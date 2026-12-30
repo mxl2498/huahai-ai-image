@@ -9,6 +9,12 @@ export function usePullToRefresh(onRefresh: () => Promise<void> | void, threshol
   const cancelled = useRef(false)
 
   const onTouchStart = useCallback((e: React.TouchEvent) => {
+    if (e.touches.length !== 1) {
+      cancelled.current = true
+      setPulling(false)
+      setPullDistance(0)
+      return
+    }
     if (window.scrollY > 0) return
     startY.current = e.touches[0].clientY
     startX.current = e.touches[0].clientX

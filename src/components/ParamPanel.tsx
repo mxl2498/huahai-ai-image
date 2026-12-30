@@ -1,15 +1,12 @@
-import { useRef, useEffect, useCallback, useState } from 'react'
-import { useStore, submitTask, addImageFromFile } from '../store'
-import { DEFAULT_PARAMS, getProviderConfig } from '../types'
+import { useRef, useState } from 'react'
+import { useStore, addImageFromFile } from '../store'
+import { getImageCapabilities, getProviderConfig } from '../types'
 import { isNative } from '../lib/platform'
-import Select from './Select'
+import { ChevronDown } from 'lucide-react'
+import { sizeError } from '../lib/size'
 
 const SIZE_PATTERN = /^\s*(\d+)\s*[xX×]\s*(\d+)\s*$/
-const PRESET_RATIOS = [
-  'auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5',
-  '16:9', '9:16', '2:1', '1:2', '21:9', '9:21',
-]
-
+const RATIO_PATTERN = /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/
 function SizeInput({
   value,
   onChange,
@@ -17,76 +14,57 @@ function SizeInput({
   value: string
   onChange: (v: string) => void
 }) {
-  const isCustom = value && !PRESET_RATIOS.includes(value)
-  const [mode, setMode] = useState<'preset' | 'custom'>(isCustom ? 'custom' : 'preset')
-  const parsed = value.match(SIZE_PATTERN)
-  const [customW, setCustomW] = useState(parsed ? parsed[1] : '1024')
-  const [customH, setCustomH] = useState(parsed ? parsed[2] : '1024')
-
-  const commitCustom = () => {
-    const w = parseInt(customW, 10)
-    const h = parseInt(customH, 10)
-    if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
-      onChange(`${w}x${h}`)
+  const settings = useStore(s=>s.settings)
+  const capabilities = getImageCapabilities(settings)
+  const ratios = capabilities.ratios
+  const pixels=value.match(SIZE_PATTERN)
+  const ratio=!ratios.includes(value) && value.match(RATIO_PATTERN)
+  const [mode,setMode]=useState<'preset'|'size'|'ratio'>(pixels?'size':ratio?'ratio':'preset')
+  const [w,setW]=useState(pixels?.[1] || (ratio && ratio[1]) || '')
+  const [h,setH]=useState(pixels?.[2] || (ratio && ratio[2]) || '')
+  const tier=useStore(s=>s.params.resolution)
+  function start(next:'size'|'ratio'){
+    setW('');setH('');setMode(next)
+  }
+  if(mode!=='preset'){
+    const size=mode==='size'
+    const draft=w+(size?'x':':')+h
+    const error=sizeError(settings,draft,tier)
+    function update(width:string,height:string){
+      setW(width);setH(height)
+      const next=width+(size?'x':':')+height
+      if(!sizeError(settings,next,tier))onChange(next)
     }
-  }
-
-  const baseClass =
-    'px-3 py-1.5 rounded-xl border border-gray-200/60 bg-white/50 hover:bg-white text-xs transition-all duration-200 shadow-sm w-full'
-
-  if (mode === 'custom') {
-    return (
-      <div className="space-y-1.5">
-        <div className="flex items-center gap-1.5">
-          <input
-            value={customW}
-            onChange={(e) => setCustomW(e.target.value)}
-            onBlur={commitCustom}
-            type="number"
-            min={64}
-            max={7680}
-            className="w-full px-2 py-1.5 rounded-xl border border-gray-200/60 bg-white/50 focus:outline-none text-xs text-center transition-all duration-200 shadow-sm"
-            placeholder="宽"
-          />
-          <span className="text-gray-300 text-xs">×</span>
-          <input
-            value={customH}
-            onChange={(e) => setCustomH(e.target.value)}
-            onBlur={commitCustom}
-            type="number"
-            min={64}
-            max={7680}
-            className="w-full px-2 py-1.5 rounded-xl border border-gray-200/60 bg-white/50 focus:outline-none text-xs text-center transition-all duration-200 shadow-sm"
-            placeholder="高"
-          />
-          <button
-            onClick={() => { setMode('preset'); onChange('auto') }}
-            className="p-1.5 rounded-xl text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors flex-shrink-0"
-            title="切换为预设比例"
-          >
-            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-            </svg>
-          </button>
-        </div>
+    return <div className="size-entry">
+      <div><input aria-label={size?'像素宽':'宽比例'} inputMode={size?'numeric':'decimal'} placeholder={size?'宽 px':'宽比例'} value={w} onChange={e=>update(e.target.value,h)}/>
+        <span>{size?'×':':'}</span>
+        <input aria-label={size?'像素高':'高比例'} inputMode={size?'numeric':'decimal'} placeholder={size?'高 px':'高比例'} value={h} onChange={e=>update(w,e.target.value)}/>
+        <button onClick={()=>{setMode('preset');onChange('auto')}}>预设</button>
       </div>
-    )
+      <small role="status">{w&&h&&error ? error : size?'输入精确像素，例如 1920 × 1080':'输入宽高比，例如 7:3 或 2.5:1'}</small>
+      {error && <small>当前仍使用 {value==='auto'?'自动':value}</small>}
+    </div>
   }
 
-  return (
-    <Select
-      value={PRESET_RATIOS.includes(value) ? value : 'auto'}
-      onChange={(v) => {
-        if (v === '__custom__') setMode('custom')
-        else onChange(v as string)
-      }}
-      options={[
-        ...PRESET_RATIOS.map((r) => ({ label: r === 'auto' ? '自动' : r, value: r })),
-        { label: '自定义像素', value: '__custom__' },
-      ]}
-      className={baseClass}
-    />
-  )
+  return <div className="ratios">
+    {ratios.map(r => {
+      const [w,h] = r === 'auto' ? [1,1] : r.split(':').map(Number)
+      const width=32*w/Math.max(w,h), height=32*h/Math.max(w,h)
+      // SVG strokes straddle the path. Inset it so the outer edge has the requested ratio.
+      const stroke=Math.min(1.2,width/3,height/3)
+      return <button key={r} aria-pressed={value === r} onClick={() => onChange(r)}>
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <rect x={(32-width+stroke)/2} y={(32-height+stroke)/2}
+            width={width-stroke} height={height-stroke} rx={Math.min(1.6,width/5,height/5)}
+            stroke="currentColor" strokeWidth={stroke} strokeDasharray={r==='auto'?'3 2':undefined}
+            fill="currentColor" fillOpacity={value===r ? 0.16 : 0}/>
+        </svg>
+        <span>{r === 'auto' ? '自动' : r}</span>
+      </button>
+    })}
+    {capabilities.supportsCustomRatio && <button onClick={() => start('ratio')}>自定义比例</button>}
+    {capabilities.supportsCustomSize && <button onClick={() => start('size')}>自定义尺寸</button>}
+  </div>
 }
 
 /** 参数标签行 */
@@ -100,8 +78,9 @@ function ParamRow({ label, children }: { label: string; children: React.ReactNod
 }
 
 /** 遮罩图帮助弹窗 */
-export default function ParamPanel({ compact = false }: { compact?: boolean }) {
+export default function ParamPanel({ compact = false, onCustomCount }: { compact?: boolean; onCustomCount?:()=>void }) {
   const settings = useStore((s) => s.settings)
+  const capabilities = getImageCapabilities(settings)
   const inputImages = useStore((s) => s.inputImages)
   const removeInputImage = useStore((s) => s.removeInputImage)
   const clearInputImages = useStore((s) => s.clearInputImages)
@@ -123,23 +102,11 @@ export default function ParamPanel({ compact = false }: { compact?: boolean }) {
     return cfg ? !cfg.isAsync : false
   })()
 
-  const [nInput, setNInput] = useState(String(params.n))
+
   const fileInputRef = useRef<HTMLInputElement>(null)
   const maskFileInputRef = useRef<HTMLInputElement>(null)
 
   const atImageLimit = inputImages.length >= 16
-
-  useEffect(() => {
-    setNInput(String(params.n))
-  }, [params.n])
-
-  const commitN = useCallback(() => {
-    const nextValue = Number(nInput)
-    const normalizedValue =
-      nInput.trim() === '' ? DEFAULT_PARAMS.n : Number.isNaN(nextValue) ? params.n : nextValue
-    setNInput(String(normalizedValue))
-    setParams({ n: normalizedValue })
-  }, [nInput, params.n, setParams])
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
@@ -204,8 +171,7 @@ export default function ParamPanel({ compact = false }: { compact?: boolean }) {
     e.target.value = ''
   }
 
-  const selectClass =
-    'px-3 py-1.5 rounded-xl border border-gray-200/60 bg-white/50 hover:bg-white text-xs transition-all duration-200 shadow-sm w-full'
+
 
   return (
     <div className="flex flex-col gap-5">
@@ -395,63 +361,31 @@ export default function ParamPanel({ compact = false }: { compact?: boolean }) {
 
       {/* 生成参数 */}
       <section className="space-y-3">
-        <h4 className="text-xs font-medium text-gray-500">生成参数</h4>
-
-        <ParamRow label="尺寸">
-          <SizeInput value={params.size} onChange={(val) => setParams({ size: val })} />
-        </ParamRow>
-
-        <ParamRow label="分辨率">
-          <Select
-            value={params.resolution}
-            onChange={(val) => setParams({ resolution: val as any })}
-            options={[
-              { label: '1K (1024)', value: '1k' },
-              { label: '2K (2048)', value: '2k' },
-              { label: '4K (3840)', value: '4k' },
-            ]}
-            className={selectClass}
-          />
-        </ParamRow>
-
-        <ParamRow label="质量">
-          <Select
-            value={params.quality}
-            onChange={(val) => setParams({ quality: val as any })}
-            options={[
-              { label: '自动', value: 'auto' },
-              { label: '低 (快速)', value: 'low' },
-              { label: '中 (平衡)', value: 'medium' },
-              { label: '高 (精细)', value: 'high' },
-            ]}
-            className={selectClass}
-          />
-        </ParamRow>
-
-        <ParamRow label="格式">
-          <Select
-            value={params.output_format}
-            onChange={(val) => setParams({ output_format: val as any })}
-            options={[
-              { label: 'PNG', value: 'png' },
-              { label: 'JPEG', value: 'jpeg' },
-              { label: 'WebP', value: 'webp' },
-            ]}
-            className={selectClass}
-          />
-        </ParamRow>
-
+        <h4 className="text-sm font-medium">画面比例</h4>
+        <SizeInput key={settings.provider+settings.model} value={params.size} onChange={(val) => setParams({ size: val })} />
+        {!SIZE_PATTERN.test(params.size) && capabilities.resolutions.length>1 && <ParamRow label="分辨率">
+              <div className="choices">{capabilities.resolutions.map(resolution =>
+            <button key={resolution} aria-pressed={params.resolution === resolution} onClick={() => setParams({ resolution })}>{resolution.toUpperCase()}</button>)}</div>
+        </ParamRow>}
         <ParamRow label="数量">
-          <input
-            value={nInput}
-            onChange={(e) => setNInput(e.target.value)}
-            onBlur={commitN}
-            type="number"
-            min={1}
-            max={4}
-            className="w-full px-3 py-1.5 rounded-xl border border-gray-200/60 bg-white/50 focus:outline-none text-xs transition-all duration-200 shadow-sm"
-          />
+          <div className="choices">{[1,2,3,4].map(n =>
+            <button key={n} aria-pressed={params.n === n} onClick={() => setParams({ n })}>{n} 张</button>)}
+            <button aria-pressed={params.n>4} onClick={()=>onCustomCount?.()}>{params.n>4?params.n+' 张':'自定'}</button>
+          </div>
         </ParamRow>
+        {getProviderConfig(settings)?.apiStyle!=='gemini' && <>
+        <details className="advanced-params">
+          <summary>高级设置<small>{{auto:'自动画质',low:'快速',medium:'平衡',high:'精细'}[params.quality]} · {params.output_format.toUpperCase()}</small><ChevronDown size={16}/></summary>
+          <ParamRow label="质量">
+            <div className="choices">{(['auto','low','medium','high'] as const).map((quality,i)=>
+              <button key={quality} aria-pressed={params.quality===quality} onClick={()=>setParams({quality})}>{['自动','快速','平衡','精细'][i]}</button>)}</div>
+          </ParamRow>
+          <ParamRow label="格式">
+            <div className="choices">{(['png','jpeg','webp'] as const).map(output_format=>
+              <button key={output_format} aria-pressed={params.output_format===output_format} onClick={()=>setParams({output_format})}>{output_format.toUpperCase()}</button>)}</div>
+          </ParamRow>
+        </details>
+        </>}
       </section>
     </div>
   )
