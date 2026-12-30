@@ -1,4 +1,4 @@
-name: Android preview
+name: Android packages
 on:
   workflow_dispatch:
   push:
@@ -50,7 +50,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Build unsigned preview
+      - name: Build unsigned APK
         if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
         run: |
           npx --no-install cap sync android
@@ -75,7 +75,7 @@ jobs:
   sign:
     needs: check
     if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
-    environment: preview-signing
+    environment: ${{ needs.check.outputs.channel == 'release' && 'production-signing' || 'preview-signing' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
@@ -86,19 +86,32 @@ jobs:
           name: unsigned
       - name: Sign and verify package, version and certificate
         env:
-          KEY_DATA: ${{ secrets.PREVIEW_KEYSTORE_B64 }}
+          PREVIEW_DATA: ${{ secrets.PREVIEW_KEYSTORE_B64 }}
+          RELEASE_DATA: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          SIGN_PASSWORD: ${{ secrets.RELEASE_PASSWORD }}
           VERSION: ${{ needs.check.outputs.version }}
           CHANNEL: ${{ needs.check.outputs.channel }}
         run: |
           set -euo pipefail
           umask 077
           trap 'rm -f "$RUNNER_TEMP/signing.ks"' EXIT
+          if [[ "$CHANNEL" == release ]]; then
+            KEY_DATA="$RELEASE_DATA"
+            alias=huahai
+            fingerprint=7a6a276f67ce39c7d7005f2192a1ec81bfa7a5e749f195417506eb0d0da112d7
+          else
+            KEY_DATA="$PREVIEW_DATA"
+            alias=androiddebugkey
+            export SIGN_PASSWORD=android
+            fingerprint=d8f486d5d6773da6239818c92455f783bb3b6917cbcdc80893c58ca6afb62947
+          fi
+          unset RELEASE_DATA PREVIEW_DATA
           printf '%s' "$KEY_DATA" | base64 -d > "$RUNNER_TEMP/signing.ks"
           unset KEY_DATA
           export PATH="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1):$PATH"
           zipalign -f 4 unsigned.apk aligned.apk
-          apksigner sign --ks "$RUNNER_TEMP/signing.ks" --ks-key-alias androiddebugkey --ks-pass pass:android --out "$APK" aligned.apk
-          apksigner verify --print-certs "$APK" | grep -F 'SHA-256 digest: d8f486d5d6773da6239818c92455f783bb3b6917cbcdc80893c58ca6afb62947'
+          apksigner sign --ks "$RUNNER_TEMP/signing.ks" --ks-key-alias "$alias" --ks-pass env:SIGN_PASSWORD --out "$APK" aligned.apk
+          apksigner verify --print-certs "$APK" | grep -F "SHA-256 digest: $fingerprint"
           aapt dump badging "$APK" > info
           if [[ "$CHANNEL" == release ]]; then
             grep -F "package: name='com.huahai.aigen'" info | grep -F "versionName='$VERSION'"
@@ -112,8 +125,8 @@ jobs:
         with:
           name: release-${{ needs.check.outputs.version }}-${{ needs.check.outputs.channel }}
           path: |
-            Huahai-*.apk
-            Huahai-*.apk.sha256
+            ${{ env.APK }}
+            ${{ env.APK }}.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -127,13 +140,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: release-${{ needs.check.outputs.version }}-${{ needs.check.outputs.channel }}
-      - name: Publish verified prerelease
+      - name: Publish verified APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c *.sha256
           if [[ "${{ needs.check.outputs.channel }}" == release ]]; then
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "花海 AI Studio $GITHUB_REF_NAME" --generate-notes *.apk *.sha256
+            echo '正式版使用新签名。旧正式版 v0.1.2 用户请先备份数据并卸载旧正式版，再安装。预览版可与正式版并存，数据独立。支持多图并发、圈选改图、广告尺寸预览与应用内更新。' > release-notes.txt
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "花海 AI Studio $GITHUB_REF_NAME" --notes-file release-notes.txt *.apk *.sha256
           else
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "花海 AI Studio $GITHUB_REF_NAME" --generate-notes *.apk *.sha256
           fi
