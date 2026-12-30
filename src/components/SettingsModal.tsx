@@ -3,7 +3,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { PlugZap } from 'lucide-react'
 import { normalizeBaseUrl, fetchModels } from '../lib/api'
 import { useStore, clearAllData } from '../store'
-import { isBanana3, DEFAULT_SETTINGS, DEFAULT_PROVIDERS, getAllProviders, getProviderConfig, type AppSettings, type ProviderConfig } from '../types'
+import { MAX_CONCURRENCY, isBanana3, DEFAULT_SETTINGS, DEFAULT_PROVIDERS, getAllProviders, getProviderConfig, type AppSettings, type ProviderConfig } from '../types'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { isNative } from '../lib/platform'
@@ -527,6 +527,16 @@ export default function SettingsModal() {
                     )}
                   </div>
                 )}
+              </div>
+
+              <div>
+                <label className="flex items-center justify-between gap-3 text-sm">最大并发数
+                  <select aria-label="最大并发数" className="rounded-xl border px-3 py-2 bg-[var(--paper)] text-[var(--ink)] border-[var(--line)]"
+                    value={draft.maxConcurrency} onChange={e=>commitSettings({...draft,maxConcurrency:Number(e.target.value)})}>
+                    {Array.from({length:MAX_CONCURRENCY},(_,i)=><option key={i} value={i+1}>{i+1} 个{i===1?'（默认）':''}</option>)}
+                  </select>
+                </label>
+                <p className="text-xs mt-2 text-[var(--dim)]">所有供应商共用，超出后排队。遇到限流时请调低。</p>
               </div>
 
               <label className="block">

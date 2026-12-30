@@ -84,7 +84,13 @@ export function getAllProviders(customProviders?: ProviderConfig[]): ProviderCon
 }
 
 // ===== 设置 =====
+export const MAX_CONCURRENCY = 8
+export function concurrencyLimit(value:unknown):number {
+  return typeof value==='number' && Number.isInteger(value) && value>=1 && value<=MAX_CONCURRENCY ? value : 2
+}
+
 export interface AppSettings {
+  maxConcurrency: number
   accent?: 'orange' | 'blue' | 'jade'
   assistantProvider?: string
   assistantModel?: string
@@ -112,6 +118,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   customProviders: [],
   model: 'gpt-image-2',
   timeout: 300,
+  maxConcurrency: 2,
   updateRepo: 'mxl2498/huahai-ai-image',
 }
 

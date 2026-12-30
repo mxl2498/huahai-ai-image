@@ -3,7 +3,7 @@ import { explainError } from './lib/errors'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AppSettings, TaskParams, InputImage, RegionOptions, TaskRecord, PhotoLibraryImage, Folder } from './types'
-import { MAX_BATCH, DEFAULT_SETTINGS, DEFAULT_PARAMS, getProviderConfig } from './types'
+import { concurrencyLimit, MAX_BATCH, DEFAULT_SETTINGS, DEFAULT_PARAMS, getProviderConfig } from './types'
 import { compatibleParams, sizeError } from './lib/size'
 import { planEdit, editPrompt } from './lib/editPlan'
 import { renderRegion } from './lib/region'
@@ -526,6 +526,7 @@ export const useStore = create<AppState>()(
       setSettings: (s) =>
         set((st) => {
           const next = { ...st.settings, ...s }
+          next.maxConcurrency=concurrencyLimit(next.maxConcurrency)
           const old = st.settings
           const keys = { ...(s.providerKeys ?? old.providerKeys) }
           const models = { ...old.providerModels }
@@ -708,6 +709,7 @@ export const useStore = create<AppState>()(
         if (merged.settings.provider === 'grsai' && !merged.settings.model) {
           merged.settings.model = 'gpt-image-2'
         }
+        merged.settings.maxConcurrency=concurrencyLimit(merged.settings.maxConcurrency)
         merged.params=compatibleParams(merged.settings,{...DEFAULT_PARAMS,...merged.params})
         return merged
       },
@@ -822,7 +824,10 @@ export function clearExpiredPhotos() {
 
 /** 提交新任务（自动根据供应商选择同步/异步模式） */
 const running = new Set<string>()
-const concurrency = 2
+// Raising the limit fills free slots now. Lowering it never cancels paid requests.
+useStore.subscribe((state,previous)=>{
+  if(state.settings.maxConcurrency>previous.settings.maxConcurrency)queueMicrotask(pump)
+})
 const snapshot = () => useStore.getState().tasks.slice(0,1000)
 const taskById = (id: string) => useStore.getState().tasks.find(t => t.id === id)
 const active = (t: TaskRecord) => t.status === 'submitted' || t.status === 'in_progress'
@@ -898,7 +903,7 @@ export async function submitTask() {
   hapticImpact('medium')
   try {
     await persistQueue()
-    showToast(navigator.onLine ? (count>1?count+' 张已排队，最多同时生成 '+concurrency+' 张':'已加入生成队列') : '已排队，联网后继续','info')
+    showToast(navigator.onLine ? (count>1?count+' 张已排队，最多同时生成 '+settings.maxConcurrency+' 张':'已加入生成队列') : '已排队，联网后继续','info')
     pump()
   } catch (err) {
     for(const item of batch)patch(item.id,{status:'failed',error:explainError(err)})
@@ -1022,7 +1027,9 @@ async function run(t:TaskRecord) {
 
 function pump() {
   if (navigator.onLine !== false) {
-    for (const t of [...useStore.getState().tasks].reverse()) {
+    const {tasks,settings}=useStore.getState()
+    const concurrency=concurrencyLimit(settings.maxConcurrency)
+    for (const t of [...tasks].reverse()) {
       if (running.size >= concurrency) break
       if (!active(t) || running.has(t.id) || (t.status === 'in_progress' && !t.remoteTaskId)) continue
       running.add(t.id)

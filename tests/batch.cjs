@@ -5,6 +5,7 @@ try{
 const p=await b.newPage({isMobile:true,hasTouch:true,viewport:{width:390,height:844}})
 p.setDefaultTimeout(8000)
 let active=0,peak=0,calls=0
+const held=[]
 await p.route('**/*',async r=>{
   const u=new URL(r.request().url())
   if(u.hostname==='local.test'){
@@ -14,10 +15,11 @@ await p.route('**/*',async r=>{
   if(!u.pathname.endsWith('/generate'))return r.abort()
   const i=calls++
   peak=Math.max(peak,++active)
-  await new Promise(ok=>setTimeout(ok,200))
+  if(i>=5)await new Promise(ok=>held.push(ok))
+  else await new Promise(ok=>setTimeout(ok,200))
   active--
   if(i===2)return r.fulfill({status:400,json:{message:'invalid size'}})
-  return r.fulfill({json:{status:'succeeded',results:[{url:'https://local.test/print-'+i+'.svg'}]}})
+  return r.fulfill({json:{status:'succeeded',results:[{url:'https://local.test/print-'+(i%6)+'.svg'}]}})
 })
 await p.goto('https://local.test/?apiKey=mock-only')
 await p.fill('#prompt','测试')
@@ -41,5 +43,38 @@ assert.equal(calls,5)
 assert.equal(peak,2)
 assert.match(await p.locator('.latest').innerText(),/1 张失败/)
 console.log('PASS custom 5, peak 2, one failure, four retained, keyboard hide/restore')
+const limit=p.getByLabel('最大并发数')
+async function change(n){
+  await p.click('[aria-label="工作室设置"]')
+  await limit.selectOption(String(n))
+  await p.click('[aria-label="关闭"]')
+}
+await change(1)
+await p.reload()
+await p.click('[aria-label="工作室设置"]')
+assert.equal(await limit.inputValue(),'1')
+await p.click('[aria-label="关闭"]')
+await p.fill('#prompt','test concurrency')
+await p.selectOption('[aria-label="张数"]','4')
+await p.click('.generate')
+async function waitCalls(n){
+  for(let i=0;calls<n && i<100;i++)await p.waitForTimeout(50)
+  assert.equal(calls,n)
+}
+await waitCalls(6)
+assert.equal(active,1)
+await change(3)
+await waitCalls(8)
+assert.equal(active,3)
+await change(1)
+held.shift()();held.shift()()
+await p.waitForTimeout(500)
+assert.equal(calls,8)
+held.shift()()
+await waitCalls(9)
+held.shift()()
+await p.waitForFunction(()=>document.querySelector('.latest')?.innerText.includes('4/4'))
+assert.equal(peak,3)
+console.log('PASS persisted limit 1, live 1 -> 3 -> 1, all four tasks complete')
 }finally{await b.close()}
 })()

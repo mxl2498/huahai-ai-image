@@ -185,7 +185,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
         <form onSubmit={e=>{e.preventDefault();if(validCount){setParams({n:count});countDialog.current?.close()}}}>
           <label>自定义张数<input aria-label="自定义张数" type="number" inputMode="numeric" min={1} max={MAX_BATCH} step={1}
             value={countDraft} onChange={e=>setCountDraft(e.target.value)} onFocus={e=>e.target.select()}/></label>
-          <p>{validCount?'每张单独请求，最多同时生成 2 张。':'请输入 1–'+MAX_BATCH+' 的整数'}</p>
+          <p>{validCount?'每张单独请求，最多同时生成 '+settings.maxConcurrency+' 张。':'请输入 1–'+MAX_BATCH+' 的整数'}</p>
           <div className="choices"><button type="button" onClick={()=>countDialog.current?.close()}>取消</button><button disabled={!validCount} type="submit">确定</button></div>
         </form>
       </dialog>
