@@ -556,7 +556,7 @@ export default function Lightbox({onEdit}:{onEdit:()=>void}) {
             catch {useStore.getState().showToast('原图读取失败，请检查链接','error')}
             finally {busy(false)}
           }}>继续改图</button>
-          {source.params.print && printPlan(source.params.print,source.params.resolution)?.canExport && <button disabled={working} onClick={async()=>{
+          {source.params.print && printPlan(source.params.print)?.canExport && <button disabled={working} onClick={async()=>{
             busy(true)
             try {
               const ok=await printJpeg(lightboxImageUrl,source.params.print!)

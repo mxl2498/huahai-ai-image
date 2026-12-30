@@ -1,7 +1,30 @@
 import { ChevronLeft, ChevronRight, Expand, ImagePlus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { drawOutline } from '../lib/region'
 import { fetchImageAsDataUrl } from '../lib/api'
 import { useStore } from '../store'
+
+function SelectionOutline({src}:{src:string}) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(()=>{
+    const image = new Image()
+    image.onload=()=>{
+      const c=ref.current
+      if(!c)return
+      const k=Math.min(1,1440/Math.max(image.width,image.height))
+      c.width=Math.max(1,Math.round(image.width*k))
+      c.height=Math.max(1,Math.round(image.height*k))
+      const ctx=c.getContext('2d')
+      if(!ctx)return
+      drawOutline(ctx,image,Math.max(2,Math.round(Math.max(c.width,c.height)/165)))
+      ctx.globalCompositeOperation='destination-out'
+      ctx.drawImage(image,0,0,c.width,c.height)
+    }
+    image.src=src
+    return ()=>{image.onload=null}
+  },[src])
+  return <canvas aria-hidden="true" ref={ref} className="selection-outline"/>
+}
 
 export default function PreviewStage({ pick, gallery }: {pick:()=>void; gallery:()=>void}) {
   const refs = useStore(s=>s.inputImages)
@@ -27,8 +50,7 @@ export default function PreviewStage({ pick, gallery }: {pick:()=>void; gallery:
     {url && broken!==url ?
       <button className="stage-image" aria-label="查看大图" onClick={()=>open(url,images,reference?null:last?.id)}>
         <img src={url} alt={reference?'参考图预览':'生成结果'} onError={()=>setBroken(url)}/>
-        {reference && selected===0 && mask && <img aria-hidden="true" alt="" src={mask.dataUrl}
-          style={{position:'absolute',inset:0,opacity:.32,filter:'brightness(0)',pointerEvents:'none'}}/>}
+        {reference && selected===0 && mask && <SelectionOutline key={mask.id} src={mask.dataUrl}/>}
         <Expand size={32}/>
       </button> :
       <button className="stage-empty" onClick={pick}>

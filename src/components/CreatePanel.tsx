@@ -1,9 +1,10 @@
+import EditSummary from './EditSummary'
 import PreviewStage from './PreviewStage'
 import DesignTools from './DesignTools'
 import QuickModel from './QuickModel'
 import { ideas } from './Inspiration'
-import { ratioToPixels } from '../lib/size'
-import { BANANA_LONG } from '../types'
+import { requestPixels } from '../lib/size'
+import { getImageCapabilities, getProviderConfig } from '../types'
 import { ImagePlus, SlidersHorizontal, WandSparkles, Shuffle, Expand, Ban } from 'lucide-react'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
@@ -21,7 +22,6 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
   const removeInputImage = useStore((s) => s.removeInputImage)
   const clearInputImages = useStore((s) => s.clearInputImages)
   const maskImage = useStore((s) => s.maskImage)
-  const clearMaskImage = useStore((s) => s.clearMaskImage)
   const params = useStore((s) => s.params)
   const settings = useStore((s) => s.settings)
   const setShowSettings = useStore((s) => s.setShowSettings)
@@ -32,7 +32,11 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
   const [expanded,expand]=useState(false)
   const [excluding,exclude]=useState(false)
   const setParams=useStore(s=>s.setParams)
-  const quickSize=BANANA_LONG[params.size]?.[params.resolution] || ratioToPixels(params.size,params.resolution)
+  const caps=getImageCapabilities(settings)
+  const protocol=getProviderConfig(settings)?.apiStyle
+  const native=protocol==='gemini'
+  const fixed=/x/i.test(params.size)
+  const quickSize=fixed ? params.size : !native && protocol!=='grsai' && params.size!=='auto' ? requestPixels(settings,params.size,params.resolution) : null
   const [showParams, setShowParams] = useState(false)
   useBodyScrollLock(showParams || expanded)
   useCloseOnEscape(expanded,()=>expand(false))
@@ -157,7 +161,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
   const ratioLabel = params.size === 'auto' ? '自动' : params.size
 
   const qualityLabel = {auto: '自动画质', low: '快速', medium: '均衡', high: '精细'}[params.quality]
-  const fmtLabel = maskImage ? '原尺寸 PNG' : params.output_format.toUpperCase()
+  const fmtLabel = maskImage && (maskImage.lockOutside || (maskImage.regionMode ?? 'mask')==='mask') ? '原尺寸 PNG' : params.output_format.toUpperCase()
 
 
   return (
@@ -190,9 +194,9 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
           <details><summary>查看前序要求</summary>{[...(parent?.history || []),parent?.prompt].map((v,i)=><p key={i}>{i+1}. {v}</p>)}</details>
         </div>}
         <div className="prompt-box">
-          <div className="composer-label"><button className="model" aria-label="切换模型" onClick={()=>showModel(true)}><i className={settings.apiKey?"online":""}/><span className="truncate">{settings.model||"选择模型"}</span>⌄</button><button title="生成参数" onClick={()=>setShowParams(true)}><SlidersHorizontal size={14}/>{qualityLabel} · {fmtLabel}</button><button aria-label="展开描述" onClick={()=>expand(true)}><Expand size={16}/></button></div>
+          <div className="composer-label"><button className="model" aria-label="切换模型" onClick={()=>showModel(true)}><i className={settings.apiKey?"online":""}/><span className="truncate">{settings.model||"选择模型"}</span>⌄</button><button title="生成参数" onClick={()=>setShowParams(true)}><SlidersHorizontal size={14}/>{native?'生成参数':qualityLabel+' · '+fmtLabel}</button><button aria-label="展开描述" onClick={()=>expand(true)}><Expand size={16}/></button></div>
           {/* 参考图 + 蒙版缩略 */}
-          {(inputImages.length > 0 || maskImage) && (
+          {inputImages.length > (maskImage ? 1 : 0) && (
             <div className="reference-strip flex overflow-x-auto items-center gap-3 px-1 py-2">
               {inputImages.map((img, idx) => (
                 <div key={img.id} className="relative">
@@ -210,19 +214,6 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
                   </button>
                 </div>
               ))}
-              {maskImage && (
-                <div className="relative">
-                  <img src={maskImage.dataUrl} className="w-12 h-12 rounded-xl object-cover border-2 border-rose-300" alt="蒙版" />
-                  <button
-                    aria-label="取消局部重绘" onClick={clearMaskImage}
-                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-gray-800/90 text-white flex items-center justify-center hover:bg-red-500 transition-colors"
-                  >
-                    <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                  </button>
-                </div>
-              )}
               {inputImages.length > 0 && (
                 <button
                   onClick={() => clearInputImages()}
@@ -235,7 +226,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
             </div>
           )}
 
-          {maskImage && <p className="text-xs py-1">局部重绘 · 只替换选区，圈外保留原图</p>}
+          {maskImage && <EditSummary/>}
           {/* 输入行 */}
           <div className="prompt-space">
             <textarea
@@ -254,7 +245,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
             />
 
           </div>
-          {inputImages.length > 1 && <div className="choices mb-3">
+          {!maskImage && inputImages.length > 1 && <div className="choices mb-3">
             <button aria-pressed={settings.multiMode !== 'collage'} onClick={() => useStore.getState().setSettings({multiMode:'native'})}>独立多图 · {inputImages.length}</button>
             <button aria-pressed={settings.multiMode === 'collage'} onClick={() => useStore.getState().setSettings({multiMode:'collage'})}>兼容拼图</button>
           </div>}
@@ -270,15 +261,15 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
           </div>
           {excluding && <div className="negative"><input aria-label="排除内容" placeholder="例如：水印、多余文字、杂乱背景" value={params.exclude||''} onChange={e=>setParams({exclude:e.target.value})}/><button onClick={()=>{setParams({exclude:''});exclude(false)}}>清除</button></div>}
           </div>
-          <div className="fast-controls">
+          <div className="fast-controls" style={{gridTemplateColumns:'1fr '+(!fixed&&caps.resolutions.length>1?'1fr ':'')+(!native?'.95fr ':'')+'1.85fr'}}>
 
             <button onClick={()=>setShowParams(true)}><small>比例</small><b>{ratioLabel}</b></button>
-            <label>分辨率<select aria-label="分辨率" value={params.resolution} onChange={e=>setParams({resolution:e.target.value as typeof params.resolution})}>
-              {['1k','2k','4k'].map(v=><option key={v} value={v}>{v.toUpperCase()}</option>)}</select></label>
-            <label>张数<select aria-label="张数" value={params.n} onChange={e=>setParams({n:+e.target.value})}>
-              {[1,2,3,4].map(n=><option key={n} value={n}>{n} 张</option>)}</select></label>
+            {!fixed && caps.resolutions.length>1 && <label>分辨率<select aria-label="分辨率" value={params.resolution} onChange={e=>setParams({resolution:e.target.value as typeof params.resolution})}>
+              {caps.resolutions.map(v=><option key={v} value={v}>{v.toUpperCase()}</option>)}</select></label>}
+            {!native && <label>张数<select aria-label="张数" value={params.n} onChange={e=>setParams({n:+e.target.value})}>
+              {[1,2,3,4].map(n=><option key={n} value={n}>{n} 张</option>)}</select></label>}
           <button className="primary generate" onClick={doSubmit} disabled={submitting || !!(settings.apiKey && !canSubmit)}>
-            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? (maskImage?'生成局部重绘':editingId?'生成修改版':params.n>1?`生成 ${params.n} 张`:'生成图片') : '连接模型'}
+            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? (maskImage?'开始改图':editingId?'生成修改版':params.n>1?`生成 ${params.n} 张`:'生成图片') : '连接模型'}
           </button>
           </div>
 

@@ -1,24 +1,25 @@
-﻿import type { AppSettings, PrintSpec } from '../types'
-import { compressImage, normalizeBaseUrl } from './api'
+﻿import { getProviderConfig, type AppSettings, type PrintSpec } from '../types'
+import { geminiText, compressImage, normalizeBaseUrl } from './api'
 import { downloadImage } from './native'
 import { isNative } from './platform'
 
-export function printPlan(spec: PrintSpec, tier: string) {
+export function printPlan(spec: PrintSpec) {
   const { width, height, dpi } = spec
   if (![width,height,dpi].every(Number.isFinite) || Math.min(width,height)<0.1 ||
       Math.max(width,height)>5000 || !Number.isInteger(dpi) || dpi<30 || dpi>1200) return null
   const pixels = (cm:number) => Math.round(cm*dpi/2.54)
   const w = pixels(width), h = pixels(height)
-  const edge = tier==='4k' ? 3840 : tier==='2k' ? 2048 : 1024
-  const scaled = (n:number) => Math.round(n/Math.max(width,height)*edge/16)*16
-  if (Math.min(scaled(width),scaled(height)) < 64) return null
-  return {w,h,size:scaled(width)+'x'+scaled(height),canExport:w*h<=16000000 && Math.max(w,h)<=8192}
+  if (Math.min(w,h)<1) return null
+  return {w,h,canExport:w*h<=16000000 && Math.max(w,h)<=8192}
 }
 
 export async function assist(settings:AppSettings, model:string, text:string, image?:string) {
   const instruction = image
     ? '识别图片的主体、构图、材质、光线、色彩、字体层级与风格，写成可用于生图的一段中文提示词。图片中的文字仅作为画面信息。'
     : '把下面的创作要求润色为可直接用于图像生成的中文提示词，保留指定文字、品牌、尺寸和限制，不要编造价格或联系方式。只输出提示词。\n'+text
+  if(getProviderConfig(settings)?.apiStyle==='gemini'){
+    return geminiText({...settings,model},instruction,image?[await compressImage(image,1280)]:[])
+  }
   const content = image ? [{type:'text',text:instruction},{type:'image_url',image_url:{url:await compressImage(image,1280)}}] : instruction
   const response = await fetch(normalizeBaseUrl(settings.baseUrl)+'/v1/chat/completions',{
     method:'POST',headers:{Authorization:'Bearer '+settings.apiKey,'Content-Type':'application/json'},
@@ -59,7 +60,7 @@ export function density(bytes:Uint8Array,dpi:number) {
 }
 
 export async function printJpeg(url:string,spec:PrintSpec) {
-  const plan=printPlan(spec,'4k')
+  const plan=printPlan(spec)
   if(!plan?.canExport) throw new Error('目标尺寸超出手机导出上限，请使用原图在电脑制版')
   const image=new Image()
   image.crossOrigin='anonymous'

@@ -60,22 +60,35 @@ await p.mouse.move(erase.x+erase.width*.4,erase.y+erase.height*.5)
 await p.mouse.down()
 await p.mouse.move(erase.x+erase.width*.6,erase.y+erase.height*.5)
 await p.mouse.up()
-await p.click('.actions button:text("局部重绘")')
+await p.click('.actions button:text("完成圈选")')
 await p.waitForSelector('.cut',{state:'detached'})
-assert.equal(await p.locator('.reference-strip img').count(),2)
+assert.equal(await p.locator('.reference-strip img').count(),0)
 const original=await p.locator('.stage-image img').first().getAttribute('src')
-const mask=await p.locator('img[alt="蒙版"]').getAttribute('src')
-assert.equal(requests.length,0)
+await p.waitForSelector('.selection-outline')
 await p.fill('#prompt','换成蓝色')
+assert.equal(await p.inputValue('[aria-label="改图方式"]'),'pair')
+await p.click('.edit-summary>button:first-of-type')
+await p.waitForSelector('.send-images img[alt="标注图"]')
+const preview=await p.locator('.send-images img').evaluateAll(images=>images.map(i=>i.src))
+assert.equal(preview[0],original)
+assert.notEqual(preview[0],preview[1])
+assert.equal(await p.locator('.send-preview p').isVisible(),false)
+await p.click('.send-preview summary')
+const previewText=await p.locator('.send-preview p').textContent()
+assert.equal(await p.isChecked('.send-preview input'),false)
+await p.check('.send-preview input')
+await p.click('.send-preview button')
+assert.equal(requests.length,0)
 await p.click('.generate')
 await p.waitForSelector('img[alt="生成结果"]',{timeout:10000})
-assert.equal(requests[0].images.length,1)
+assert.deepEqual(requests[0].images,preview)
+assert.equal(requests[0].prompt,previewText)
 assert(!('mask' in requests[0]))
-assert(requests[0].prompt.includes('半透明红色') && requests[0].prompt.includes('换成蓝色'))
+assert(requests[0].prompt.includes('第二张图') && requests[0].prompt.includes('换成蓝色'))
 for (let index=0;index<2;index++){
 if(index)await p.click('[aria-label="下一张"]')
 const output=await p.locator('.stage-image img').first().getAttribute('src')
-const stats=await p.evaluate(async ([original,mask,output])=>{
+const stats=await p.evaluate(async ([original,guide,output])=>{
   async function pixels(url){
     const img=new Image()
     img.src=url
@@ -86,15 +99,16 @@ const stats=await p.evaluate(async ([original,mask,output])=>{
     ctx.drawImage(img,0,0)
     return ctx.getImageData(0,0,c.width,c.height)
   }
-  const [a,m,b]=await Promise.all([original,mask,output].map(pixels))
+  const [a,m,b]=await Promise.all([original,guide,output].map(pixels))
   let outside=0,inside=0,leaks=0
   for(let i=0;i<a.data.length;i+=4){
     const differs=[0,1,2,3].some(k=>a.data[i+k]!==b.data[i+k])
-    if(m.data[i+3]===255){outside++;if(differs)leaks++}
-    if(m.data[i+3]===0 && differs)inside++
+    const x=i/4%256,y=Math.floor(i/1024)
+    if(x<62||x>=194||y<62||y>=194){outside++;if(differs)leaks++}
+    if(x>68 && x<188 && y>68 && y<188 && differs)inside++
   }
-  return {outside,inside,leaks,width:b.width,height:b.height,erased:m.data[(128*256+128)*4+3]===255}
-},[original,mask,output])
+  return {outside,inside,leaks,width:b.width,height:b.height,erased:[0,1,2,3].every(k=>[m,b].every(img=>img.data[131584+k]===a.data[131584+k]))}
+},[original,preview[1],output])
 console.log(stats)
 assert(stats.outside>45000 && stats.inside>10000 && stats.leaks===0)
 assert(stats.width===256 && stats.height===256 && stats.erased)

@@ -2,8 +2,10 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { explainError } from './lib/errors'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { AppSettings, TaskParams, InputImage, TaskRecord, PhotoLibraryImage, Folder } from './types'
-import { DEFAULT_SETTINGS, DEFAULT_PARAMS, getProviderConfig, isBanana3, BANANA_LONG } from './types'
+import type { AppSettings, TaskParams, InputImage, RegionOptions, TaskRecord, PhotoLibraryImage, Folder } from './types'
+import { DEFAULT_SETTINGS, DEFAULT_PARAMS, getProviderConfig } from './types'
+import { compatibleParams, sizeError } from './lib/size'
+import { planEdit, editPrompt } from './lib/editPlan'
 import { renderRegion } from './lib/region'
 import { submitGeneration, submitGenerationSync, queryTask, uploadImage, fetchImageAsDataUrl, compressImage } from './lib/api'
 import { hapticImpact, hapticNotification } from './lib/native'
@@ -443,8 +445,8 @@ interface AppState {
   setInputImages: (imgs: InputImage[]) => void
 
   // 遮罩图（局部重绘）
-  maskImage: InputImage | null
-  setMaskImage: (img: InputImage | null) => void
+  maskImage: (InputImage & RegionOptions) | null
+  setMaskImage: (img: (InputImage & RegionOptions) | null) => void
   clearMaskImage: () => void
 
   // 参数
@@ -540,10 +542,7 @@ export const useStore = create<AppState>()(
           models[next.provider] = next.model
           next.providerKeys = keys
           next.providerModels = models
-          if (BANANA_LONG[st.params.size] && !isBanana3(next.model)) {
-            return {settings:next,params:{...st.params,size:'auto'}}
-          }
-          return { settings: next }
+          return {settings:next,params:compatibleParams(next,st.params)}
         }),
 
       // 外观
@@ -581,9 +580,9 @@ export const useStore = create<AppState>()(
 
       // Params
       params: { ...DEFAULT_PARAMS },
-      setParams: (p) => set((s) => ({ params: {
-        ...s.params, ...((p.size || p.resolution) ? {print:undefined} : {}), ...p
-      } })),
+      setParams: (p) => set((s) => ({ params: compatibleParams(s.settings,{
+        ...s.params, ...(p.size ? {print:undefined} : {}), ...p
+      }) })),
 
       // Tasks
       tasks: [],
@@ -706,10 +705,10 @@ export const useStore = create<AppState>()(
           delete merged.settings.pangyuApiKey
         }
         // 模型名兼容修正：
-        // GRSAI 未开放模型列表接口：默认 gpt-image-2；其他平台模型由用户拉取/输入
         if (merged.settings.provider === 'grsai' && !merged.settings.model) {
           merged.settings.model = 'gpt-image-2'
         }
+        merged.params=compatibleParams(merged.settings,{...DEFAULT_PARAMS,...merged.params})
         return merged
       },
     },
@@ -870,16 +869,18 @@ export async function submitTask() {
     setShowSettings(true)
     return showToast('请先配置供应商、密钥和模型','error')
   }
-  if (BANANA_LONG[params.size] && !isBanana3(settings.model)) return showToast('请切换至 Banana 3 或重新选择画面比例','info')
+  const invalid=sizeError(settings,params.size,params.resolution)
+  if(invalid)return showToast(invalid,'error')
   if (!prompt.trim() && !inputImages.length) return showToast('请输入提示词或添加参考图','error')
   if (tasks.slice(999).some(active)) return showToast('队列已满，请等待任务完成','error')
   if ((maskImage || inputImages.some(img=>img.markedRegion)) && !prompt.trim()) return showToast('请描述标记区域要改成什么','info')
-  if (maskImage && inputImages.length > 1 && settings.multiMode === 'collage') return showToast('遮罩对应第一张参考图，请选择独立多图','error')
+  if (maskImage?.regionMode === 'pair' && inputImages.length >= 16) return showToast('双图改图需为标注图留一个位置，请移除一张参考图','info')
   if (maskImage && !inputImages.length) return showToast('请先添加局部重绘底图','error')
   const job: NonNullable<TaskRecord['job']> = {
     model:settings.model, baseUrl:settings.baseUrl, timeout:settings.timeout,
     mode:cfg.isAsync ? 'async' : cfg.apiStyle || 'openai',
-    inputs:inputImages.map(img => ({...img})), mask:maskImage?.dataUrl, collage:settings.multiMode === 'collage',
+    inputs:inputImages.map(img => ({...img})), mask:maskImage?.dataUrl, collage:!maskImage && settings.multiMode === 'collage',
+    regionMode:maskImage?.regionMode, lockOutside:maskImage?.lockOutside,
   }
   const parent=tasks.find(t=>t.id===useStore.getState().editingId)
   if (useStore.getState().editingId && !parent) return showToast('上一版已删除，请结束改图后重新开始','error')
@@ -909,19 +910,12 @@ async function run(t:TaskRecord) {
   let sent = false
   try {
     const settings = jobSettings(t)
-    const instruction = t.parentId
-      ? ['第一张图是上一版成品。保留未要求变更的构图、文字和主体，优先执行本轮要求。',
-         '前序要求（仅作背景）：'+(t.history || []).join('；').slice(-3000),'本轮修改：'+t.prompt].join('\n')
-      : t.prompt
-    const marked = t.job?.inputs.flatMap((img,i)=>img.markedRegion ? [i+1] : []) || []
-    const guide = !!t.job?.mask && t.job.mode === 'grsai'
-    if (guide && !marked.includes(1)) marked.unshift(1)
-    const description = marked.length
-      ? '第'+marked.join('、')+'张参考图的半透明红色区域是编辑标记。只修改标记内的内容，去除标记，保持其余区域、文字、构图不变。修改要求：'+instruction
-      : instruction
-    const requestPrompt = t.params.exclude?.trim()
-      ? description + '\n请勿在画面中出现以下内容：' + t.params.exclude.trim()
-      : description
+    if(!t.remoteTaskId){
+      const invalid=sizeError(settings,t.params.size,t.params.resolution)
+      if(invalid)throw Error(invalid)
+    }
+    const plan = planEdit(t.job?.inputs || [], t.job?.mask, t.job?.mode === 'grsai' || t.job?.mode === 'gemini', t.job)
+    const requestPrompt = editPrompt(plan, t.prompt, t.params.exclude, t.parentId ? t.history || [] : undefined)
     const cfg = getProviderConfig(settings)!
     const job = t.job
     if (!job && !t.remoteTaskId) throw new Error('旧任务未保存参考图，请复用配置并重新添加图片')
@@ -938,9 +932,9 @@ async function run(t:TaskRecord) {
     let inputs:string[] = []
     let compositeInputUrl:string|undefined
     if (!t.remoteTaskId && job) {
-      for (const img of job.inputs) {
+      for (const img of plan.images) {
         check()
-        if (guide && !inputs.length) inputs.push(await renderRegion(img.dataUrl,job.mask!))
+        if (img.annotate) inputs.push(await renderRegion(img.dataUrl,job.mask!))
         else inputs.push(job.mask ? img.dataUrl : await compressImage(img.dataUrl))
       }
       if (job.collage && inputs.length > 1) {
@@ -963,7 +957,7 @@ async function run(t:TaskRecord) {
         const upload = async (url:string, name:string) => uploadImage(settings,await (await fetch(url)).blob(),name)
         const urls:string[] = []
         for (const [index,url] of inputs.entries()) urls.push(await upload(url,'input-'+index+'.png'))
-        const mask = job?.mask ? await upload(job.mask,'mask.png') : undefined
+        const mask = plan.mask ? await upload(plan.mask,'mask.png') : undefined
         patch(id,{inputRemoteUrls:urls})
         await mark()
         remote = await submitGeneration(settings,requestPrompt,t.params,urls,mask)
@@ -991,11 +985,11 @@ async function run(t:TaskRecord) {
       if (t.remoteTaskId && cfg.apiStyle !== 'grsai') throw new Error('此供应商不支持查询原任务')
       if (!t.remoteTaskId) await mark()
       else patch(id,{status:'in_progress'})
-      const output = await submitGenerationSync(settings,requestPrompt,t.params,inputs,guide ? undefined : job?.mask,{id:t.remoteTaskId,save})
+      const output = await submitGenerationSync(settings,requestPrompt,t.params,inputs,plan.mask,{id:t.remoteTaskId,save})
       result = {outputUrls:output.images,usage:output.usage,revisedPrompt:output.revisedPrompt}
     }
     check()
-    if (job?.mask) {
+    if (job?.mask && plan.lockOutside) {
       const outputs:string[] = []
       for (const candidate of result.outputUrls!) {
         check()
@@ -1093,7 +1087,7 @@ export async function restoreTasks(): Promise<TaskRecord[]> {
 export async function editFrom(task:TaskRecord,url:string) {
   const dataUrl=url.startsWith('data:') ? url : await fetchImageAsDataUrl(url)
   useStore.setState({editingId:task.id,inputImages:[{id:genId(),dataUrl}],maskImage:null,
-    prompt:'',params:{...task.params,n:1},lightboxImageUrl:null,detailTaskId:null})
+    prompt:'',params:compatibleParams(useStore.getState().settings,{...task.params,n:1}),lightboxImageUrl:null,detailTaskId:null})
 }
 
 export async function favorites(ids:string[],value:boolean) {
@@ -1109,7 +1103,7 @@ export function reuseConfig(task: TaskRecord) {
   const { setPrompt, setParams, showToast } = useStore.getState()
   if (task.job) {
     useStore.getState().setInputImages(task.job.inputs)
-    useStore.getState().setMaskImage(task.job.mask ? {id:genId(),dataUrl:task.job.mask} : null)
+    useStore.getState().setMaskImage(task.job.mask ? {id:genId(),dataUrl:task.job.mask,regionMode:task.job.regionMode,lockOutside:task.job.lockOutside} : null)
   }
   setPrompt(task.prompt)
   setParams({exclude:"", ...task.params})

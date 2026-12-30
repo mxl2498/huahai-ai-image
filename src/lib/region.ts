@@ -25,7 +25,9 @@ export async function renderRegion(source:string, maskUrl:string, candidate?:str
       const generated = await decode(candidate)
       ctx.drawImage(generated,0,0,w,h)
     } else {
-      ctx.fillStyle = 'rgba(255,84,41,0.46)'
+      drawOutline(ctx,mask,Math.max(2,Math.round(Math.min(w,h)/220)))
+      ctx.globalCompositeOperation='destination-over'
+      ctx.fillStyle='rgba(255,50,30,0.18)'
       ctx.fillRect(0,0,w,h)
     }
     ctx.globalCompositeOperation = 'destination-out'
@@ -38,4 +40,18 @@ export async function renderRegion(source:string, maskUrl:string, candidate?:str
   } finally {
     canvas.width = canvas.height = 0
   }
+}
+
+// Draw the inner boundary on an empty transparent surface, including erased holes.
+export function drawOutline(ctx: CanvasRenderingContext2D, mask: HTMLImageElement, stroke: number) {
+  const {width:w,height:h}=ctx.canvas
+  ctx.save()
+  for(let i=0;i<8;i++){
+    const angle=i*Math.PI/4
+    ctx.drawImage(mask,Math.round(stroke*Math.cos(angle)),Math.round(stroke*Math.sin(angle)),w,h)
+  }
+  ctx.globalCompositeOperation='source-in'
+  ctx.fillStyle='#f32618'
+  ctx.fillRect(0,0,w,h)
+  ctx.restore()
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { X } from 'lucide-react'
+import { Check, ChevronDown, KeyRound, RefreshCw, Server, X } from 'lucide-react'
 import { useStore } from '../store'
 import { getAllProviders } from '../types'
 import { fetchModels } from '../lib/api'
@@ -35,12 +35,13 @@ export default function QuickModel({ close }: {close: () => void}) {
     close()
     if (configure) state.setShowSettings(true)
   }
-  return <div className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center">
+  return <div className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center model-sheet">
     <div className="absolute inset-0 animate-overlay-in" onClick={close}/>
     <section role="dialog" aria-label="切换模型" className="relative w-full max-w-md animate-modal-in rounded-t-3xl sm:rounded-3xl p-5 space-y-4 overflow-auto max-h-[88vh]" style={{paddingBottom:'calc(20px + var(--safe-bottom))'}}>
-      <div className="flex items-center justify-between"><h3>切换模型</h3><button aria-label="关闭" onClick={close}><X size={18}/></button></div>
-      <label className="block text-sm">供应商
-        <select value={key} disabled={busy} className="block w-full border mt-2 px-3" onChange={e=>{
+      <div className="model-sheet-head"><div><small>花海 AI Studio</small><h3>模型工作台</h3></div><button className="sheet-close" aria-label="关闭" onClick={close}><X size={18}/></button></div>
+      <div className="model-current"><span className={apiKey?'connected-dot':''}/><div><b>{cfg?.label || '选择服务商'}</b><small>{apiKey?'已填写密钥':'需要配置 API Key'}</small></div><Server size={18}/></div>
+      <label className="model-field"><span><Server size={15}/>服务商</span>
+        <select value={key} disabled={busy} className="model-select" onChange={e=>{
           const k=e.target.value
           setKey(k)
           setModel(k===settings.provider ? settings.model : settings.providerModels?.[k] || providers.find(p=>p.key===k)?.model || '')
@@ -48,13 +49,14 @@ export default function QuickModel({ close }: {close: () => void}) {
           setError('')
         }}>{providers.map(p=><option value={p.key} key={p.key}>{p.label}</option>)}</select>
       </label>
-      <div className="flex gap-2"><input className="border flex-1 min-w-0 px-3" aria-label="模型名称" placeholder="输入模型名称" value={model} onChange={e=>setModel(e.target.value)}/>
-        {cfg?.apiStyle !== 'grsai' && <button className="text-sm disabled:opacity-50" disabled={!apiKey || busy} onClick={load}>{busy?'拉取中…':'拉取模型'}</button>}</div>
-      {error && <p className="text-sm text-red-500">{error}</p>}
-      <div className="max-h-44 overflow-auto">{[...new Set([cfg?.model,...(cfg?.builtinModels || []),...list])].filter(Boolean).map(m=>
-        <button key={m} className="block py-2 w-full text-left text-sm break-all" onClick={()=>setModel(m!)}>{model===m?'✓　':''}{m}</button>)}</div>
-      <button className="primary w-full" disabled={busy || !cfg || (!!apiKey && !model.trim())} onClick={()=>apply(!apiKey)}>{apiKey?'使用此模型':'配置此供应商'}</button>
-      <button className="w-full text-sm py-2" onClick={()=>apply(true)}>管理供应商与密钥</button>
+      <label className="model-field"><span><KeyRound size={15}/>模型名称</span><div className="model-input-row"><input className="model-input" aria-label="模型名称" placeholder="输入模型名称" value={model} onChange={e=>setModel(e.target.value)}/>
+        <button className="model-refresh" disabled={!apiKey || busy} onClick={load}><RefreshCw size={15}/>{busy?'拉取中':'拉取列表'}</button></div></label>
+      {error && <p className="model-error">{error}</p>}
+      <div className="model-list-title"><span>可用模型</span><small>{list.length ? `${list.length} 个返回模型` : '选择一个，或手动输入'}</small></div>
+      <div className="model-list">{[...new Set([cfg?.model,...(cfg?.builtinModels || []),...list])].filter(Boolean).map(m=>
+        <button key={m} className={model===m?'selected':''} onClick={()=>setModel(m!)}><span>{model===m?<Check size={15}/>:<span className="model-radio"/>}{m}</span><ChevronDown size={14}/></button>)}</div>
+      <button className="primary model-apply" disabled={busy || !cfg || (!!apiKey && !model.trim())} onClick={()=>apply(!apiKey)}>{apiKey?'使用此模型':'配置此供应商'}</button>
+      <button className="model-manage" onClick={()=>apply(true)}>管理供应商与密钥</button>
     </section>
   </div>
 }

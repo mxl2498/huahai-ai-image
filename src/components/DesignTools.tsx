@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Sparkles, ScanLine, Ruler, X } from 'lucide-react'
+import { Sparkles, ScanLine, Ruler, X, Presentation, Image, FileText, Contact, Store, RectangleHorizontal } from 'lucide-react'
 import { useStore, addImageFromFile } from '../store'
-import { getAllProviders, type PrintSpec } from '../types'
+import { getAllProviders, getImageCapabilities, type PrintSpec } from '../types'
+import { matchPrint, parseRatio } from '../lib/size'
 import { assist, printPlan } from '../lib/studio'
 import { explainError } from '../lib/errors'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
@@ -16,24 +17,65 @@ const presets = [
   ['横幅',500,70,40,'长横幅，单行大字，信息简洁，左右预留安装位置'],
 ] as const
 
+const presetIcons=[Presentation,Image,FileText,Contact,Store,RectangleHorizontal]
+
+function PrintFrame({spec,request}:{spec:PrintSpec;request:string}){
+  const generated=parseRatio(request)
+  if(!generated)return null
+  // Fit the generated picture inside the finished sheet just like printJpeg.
+  const scale=Math.min(252/spec.width,96/spec.height)
+  const w=spec.width*scale,h=spec.height*scale
+  const fit=Math.min(w/generated.width,h/generated.height)
+  const iw=generated.width*fit,ih=generated.height*fit
+  const gap=Math.max(0,100*(1-iw*ih/(w*h)))
+  const height=h+35
+  return <figure className="print-frame">
+    <svg viewBox={'0 0 344 '+height} role="img" aria-label={'成品宽 '+spec.width+' 厘米，高 '+spec.height+' 厘米，生图 '+request}>
+      <g transform={'translate(151 '+(h/2+25)+')'}>
+        <rect x={-w/2} y={-h/2} width={w} height={h} fill="var(--card)" stroke="var(--ink)" strokeWidth="1.4"/>
+        <rect x={-iw/2} y={-ih/2} width={iw} height={ih} fill="var(--accent)" fillOpacity=".22" stroke="var(--accent)" strokeDasharray="4 2"/>
+        <text x="0" y={-h/2-9} textAnchor="middle">{spec.width} cm</text>
+        <text x={w/2+7} y="4">{spec.height} cm</text>
+      </g>
+    </svg>
+    <figcaption><span>成品边界</span><span>生图范围</span>{gap>=.1 && <b>留白约 {gap.toFixed(1)}%</b>}</figcaption>
+  </figure>
+}
+
 function PrintPanel({close}:{close:()=>void}) {
   const params=useStore(s=>s.params)
   const [spec,setSpec]=useState<PrintSpec>(params.print || {width:80,height:180,dpi:72})
   const [brief,setBrief]=useState('')
-  const [tier,setTier]=useState(params.print ? params.resolution : '4k' as const)
-  const plan=printPlan(spec,tier)
+  const settings=useStore(s=>s.settings)
+  const tiers=getImageCapabilities(settings).resolutions
+  const [tier,setTier]=useState(params.print ? params.resolution : tiers[tiers.length-1])
+  const plan=printPlan(spec)
+  const match=plan && matchPrint(settings,spec,tier)
   return <>
-    <div className="preset-grid">{presets.map(([name,width,height,dpi,text])=>
-      <button key={name} onClick={()=>{setSpec({width,height,dpi});setBrief(text)}}>{name}<small>{width} × {height}</small></button>)}</div>
+    <div className="preset-grid">{presets.map(([name,width,height,dpi,text],i)=>{
+      const Icon=presetIcons[i]
+      return <button key={name} aria-pressed={spec.width===width && spec.height===height && spec.dpi===dpi}
+        onClick={()=>{setSpec({width,height,dpi});setBrief(text)}}>
+        <span><Icon size={17} strokeWidth={1.7}/>{name}</span><small>{width} × {height}</small>
+      </button>
+    })}</div>
     <div className="print-fields">{(['width','height','dpi'] as const).map((field,i)=>
       <label key={field}>{['宽 cm','高 cm','DPI'][i]}<input type="number" inputMode="decimal" value={spec[field] || ''} onChange={e=>setSpec({...spec,[field]:Number(e.target.value)})}/></label>)}</div>
-    <div className="choices">{(['1k','2k','4k'] as const).map(t=><button key={t} aria-pressed={tier===t} onClick={()=>setTier(t)}>{t.toUpperCase()}</button>)}</div>
-    {plan ? <div className="tool-note">成品目标　{plan.w} × {plan.h} px<br/>生图请求　{plan.size} px<br/>{plan.canExport?'可在大图页导出高质量 JPG，放大不会增加原图细节。':'超出手机导出上限，请下载原图后在电脑制版。'}{Math.max(spec.width/spec.height,spec.height/spec.width)>3 && ' 超长画幅可能不被模型支持。'}</div> : <p>请输入有效尺寸，DPI 范围 30–1200。</p>}
+    <div className="choices">{tiers.map(t=><button key={t} aria-pressed={tier===t} onClick={()=>setTier(t)}>{t.toUpperCase()}</button>)}</div>
+    {plan && match ? <div className="tool-note print-result">
+      <div className="print-metrics">
+        <div>成品比例<strong>{match.ratio}</strong></div>
+        <div>生图请求<strong>{match.request}{match.request.includes('x')?' px':' · '+tier.toUpperCase()}</strong></div>
+      </div>
+      <PrintFrame spec={spec} request={match.request}/>
+      <div className="print-target">成品像素 <b>{plan.w} × {plan.h} px</b></div>
+      <p>{match.approximate && '按近似比例等比放入，可能留白。'}{plan.canExport?'可导出高质量 JPG。':'超出手机导出上限，请下载原图后在电脑制版。'}</p>
+    </div> : <p>{plan?'当前模型没有可匹配的画幅。':'请输入有效尺寸，DPI 范围 30–1200。'}</p>}
     {brief && <textarea aria-label="广告模板文案" value={brief} onChange={e=>setBrief(e.target.value)}/>}
-    <button className="primary w-full" disabled={!plan} onClick={()=>{
-      if(!plan)return
+    <button className="primary w-full" disabled={!plan || !match} onClick={()=>{
+      if(!plan || !match)return
       const s=useStore.getState()
-      s.setParams({size:plan.size,resolution:tier,output_format:'jpeg',quality:'high',print:spec})
+      s.setParams({size:match.size,resolution:tier,output_format:'jpeg',quality:'high',print:spec})
       if(brief.trim())s.setPrompt([s.prompt,brief.trim()].filter(Boolean).join('，'))
       close()
     }}>应用尺寸{brief?'和模板':''}</button>
@@ -78,7 +120,7 @@ function Assistant({reverse,close}:{reverse:boolean;close:()=>void}) {
       }}/>
     </label>}
     {reverse && <div className="photo-strip">{images.map((img,i)=><button key={img.id} disabled={busy} aria-pressed={index===i} onClick={()=>pick(i)}><img alt={'参考图 '+(i+1)} src={img.dataUrl}/></button>)}</div>}
-    <p className="tool-note">{!apiKey || !cfg ? '请先在「我的」中配置该供应商的密钥。' : reverse && !images.length ? '请选择要分析的图片。' : !reverse && !prompt.trim() ? '请先写下要润色的描述。' : '点击后仅将'+(reverse?'选中的图片':'当前描述')+'发给 '+cfg.label+'，可能产生费用。需支持 /v1/chat/completions。'}</p>
+    <p className="tool-note">{!apiKey || !cfg ? '请先在「我的」中配置该供应商的密钥。' : reverse && !images.length ? '请选择要分析的图片。' : !reverse && !prompt.trim() ? '请先写下要润色的描述。' : '点击后仅将'+(reverse?'选中的图片':'当前描述')+'发给 '+cfg.label+'，可能产生费用。'}</p>
     <button className="primary w-full" disabled={busy||!model.trim()||!apiKey||!cfg||(reverse?!images[index]:!prompt.trim())} onClick={request}>{busy?'正在分析…':reverse?'反推提示词':'开始润色'}</button>
     {error && <p role="alert">{error}</p>}
     {result && <><textarea aria-label="助手结果" value={result} onChange={e=>setResult(e.target.value)}/>

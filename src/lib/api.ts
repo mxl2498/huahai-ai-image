@@ -1,6 +1,6 @@
 import type { AppSettings, ImageGenerationResponse, TaskQueryResponse, TaskParams, UploadImageResponse } from '../types'
-import { RESOLUTION_MAP, getProviderConfig, isBanana3, BANANA_LONG } from '../types'
-import { ratioToPixels } from './size'
+import { RESOLUTION_MAP, getProviderConfig, isBanana3 } from '../types'
+import { requestPixels, sizeError } from './size'
 
 export function normalizeBaseUrl(url: string): string {
   return url.replace(/\/+$/, '')
@@ -60,10 +60,12 @@ export async function submitGeneration(
   imageUrls: string[],
   maskUrl?: string,
 ): Promise<string> {
+  const invalid=sizeError(settings,params.size,params.resolution)
+  if(invalid)throw Error(invalid)
   const body: Record<string, unknown> = {
     model: settings.model,
     prompt: prompt.trim(),
-    size: params.size,
+    size: requestPixels(settings,params.size,params.resolution),
     quality: params.quality,
     output_format: params.output_format,
     moderation: params.moderation,
@@ -357,6 +359,12 @@ export async function submitGenerationSync(
   maskDataUrl?: string,
   tracking?: Tracking,
 ): Promise<import('../types').SyncGenerationResult> {
+  const invalid=sizeError(settings,params.size,params.resolution)
+  if(invalid && !tracking?.id)throw Error(invalid)
+  if(getProviderConfig(settings)?.apiStyle==='gemini'){
+    if(maskDataUrl)throw Error('Gemini 原生接口请使用标注图改图')
+    return generateGemini(settings,prompt,params,inputImageDataUrls || [])
+  }
   // GRSAI 专属接口
   const cfg = getProviderConfig({ provider: settings.provider, customProviders: settings.customProviders })
   if (cfg?.apiStyle === 'grsai') {
@@ -370,13 +378,7 @@ export async function submitGenerationSync(
   }
   const mime = mimeMap[params.output_format] || 'image/png'
 
-  // size 必须为 WxH 像素格式（如 "1024x1024"）；auto/无法解析时按分辨率回退到 1:1
-  const longSize = isBanana3(settings.model) && BANANA_LONG[params.size]?.[params.resolution]
-  let resolvedSize = longSize || ratioToPixels(params.size, params.resolution) || params.size
-  if (!/^\d+\s*[xX×]\s*\d+$/.test(resolvedSize)) {
-    const tier = (params.resolution as '1k' | '2k' | '4k') || '1k'
-    resolvedSize = RESOLUTION_MAP['1:1']?.[tier] || RESOLUTION_MAP['1:1']['1k'] || '1024x1024'
-  }
+  const resolvedSize = requestPixels(settings,params.size,params.resolution)
 
   const hasInput = inputImageDataUrls && inputImageDataUrls.length > 0
 
@@ -510,6 +512,25 @@ export interface ModelsResult {
  */
 export async function fetchModels(settings: AppSettings): Promise<ModelsResult> {
   const base = normalizeBaseUrl(settings.baseUrl)
+  if(getProviderConfig(settings)?.apiStyle==='gemini'){
+    const raw:string[]=[]
+    let token=''
+    const seen=new Set<string>()
+    do {
+      seen.add(token)
+      const url=geminiBase(base)+'/models?pageSize=100'+(token?'&pageToken='+encodeURIComponent(token):'')
+      const response=await fetch(url,{headers:{'x-goog-api-key':settings.apiKey},signal:AbortSignal.timeout(20000)})
+      if(!response.ok)throw Error('HTTP '+response.status)
+      const page=await response.json()
+      for(const m of page.models || []){
+        if(typeof m.name==='string' && (!m.supportedGenerationMethods || m.supportedGenerationMethods.includes('generateContent')))
+          raw.push(m.name.replace(/^models\//,''))
+      }
+      token=page.nextPageToken || ''
+    }while(token && raw.length<1000 && !seen.has(token) && seen.size<20)
+    if(!raw.length)throw Error('未获取到可用模型')
+    return {raw,models:raw.map(id=>({id,label:id}))}
+  }
   const response = await fetch(`${base}/v1/models`, {
     signal: AbortSignal.timeout(20000),
     method: 'GET',
@@ -584,19 +605,19 @@ export async function generateGrsai(
 ): Promise<import('../types').SyncGenerationResult> {
   const base = normalizeBaseUrl(settings.baseUrl)
 
-  // aspectRatio：优先用用户选择的像素/比例；auto 时按分辨率映射 1:1 像素值
-  let aspectRatio = params.size !== 'auto' ? params.size : ''
-  if (!aspectRatio) {
-    const tier = (params.resolution as '1k' | '2k' | '4k') || '1k'
-    aspectRatio = RESOLUTION_MAP['1:1']?.[tier] || 'auto'
-  }
+  // Banana 3 专属接口优先传比例和清晰度，其他 GRSAI 模型沿用像素兼容格式。
+  const banana3 = isBanana3(settings.model)
+  const tier = (params.resolution as '1k' | '2k' | '4k') || '1k'
+  const aspectRatio = params.size === 'auto'
+    ? (banana3 ? 'auto' : RESOLUTION_MAP['1:1']?.[tier] || 'auto')
+    : params.size
 
   const body: Record<string, unknown> = {
     model: settings.model,
     prompt: prompt.trim(),
     images: inputImageDataUrls || [],
     aspectRatio,
-    ...(isBanana3(settings.model) ? {imageSize:params.resolution.toUpperCase()} : {}),
+    ...(banana3 ? {imageSize:tier.toUpperCase()} : {}),
     replyType: tracking ? 'async' : 'json',
   }
 
@@ -664,4 +685,55 @@ function blobToDataUrl(blob: Blob): Promise<string> {
     reader.onerror = reject
     reader.readAsDataURL(blob)
   })
+}
+
+
+function geminiBase(url:string){
+  const root=normalizeBaseUrl(url)
+  return /\/v1(beta)?$/.test(root)?root:root+'/v1beta'
+}
+
+async function geminiContent(settings:AppSettings,prompt:string,inputs:string[],generationConfig:object){
+  const model=settings.model.replace(/^models\//,'')
+  const parts:unknown[]=inputs.map(url=>{
+    const match=/^data:(image\/[\w.+-]+);base64,(.+)$/.exec(url)
+    if(!match)throw Error('Gemini 参考图需为本地图片')
+    return {inlineData:{mimeType:match[1],data:match[2]}}
+  })
+  if(prompt.trim())parts.push({text:prompt.trim()})
+  const url=geminiBase(settings.baseUrl)+'/models/'+encodeURIComponent(model)+':generateContent'
+  const response=await submitOnce(url,{
+    method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':settings.apiKey},
+    body:JSON.stringify({contents:[{role:'user',parts}],generationConfig})
+  },(settings.timeout||300)*1000)
+  const data=await response.json().catch(()=>null)
+  if(!response.ok)throw Error('HTTP '+response.status+' '+(data?.error?.message||''))
+  return data
+}
+
+export async function geminiText(settings:AppSettings,prompt:string,inputs:string[]){
+  const data=await geminiContent(settings,prompt,inputs,{responseModalities:['TEXT']})
+  const parts: {thought?:boolean;text?:string}[]=data?.candidates?.[0]?.content?.parts || []
+  const text=parts.filter(p=>!p.thought && p.text).map(p=>p.text).join('').trim()
+  if(!text)throw Error('Gemini 未返回文本，请检查助手模型')
+  return text
+}
+
+async function generateGemini(settings:AppSettings,prompt:string,params:TaskParams,inputs:string[]){
+  const imageConfig={
+    ...(params.size!=='auto'?{aspectRatio:params.size}:{}),
+    ...(/2[.]5-flash-image/i.test(settings.model)?{}:{imageSize:params.resolution.toUpperCase()})
+  }
+  const data=await geminiContent(settings,prompt,inputs,{responseModalities:['TEXT','IMAGE'],imageConfig})
+  const images:string[]=[]
+  for(const candidate of data?.candidates || []){
+    for(const part of candidate.content?.parts || []){
+      if(part.thought)continue
+      const blob=part.inlineData || part.inline_data
+      const mime=blob?.mimeType || blob?.mime_type || 'image/png'
+      if(blob?.data && /^image\//.test(mime))images.push('data:'+mime+';base64,'+blob.data)
+    }
+  }
+  if(!images.length)throw Error('Gemini 未返回图片，请核对模型是否支持生图或调整提示词')
+  return {images}
 }

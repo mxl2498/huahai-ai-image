@@ -208,11 +208,11 @@ function Editor({src}:{src:string}){
         const m=mask.getContext('2d')!
         m.globalCompositeOperation='source-out'
         m.fillStyle='white';m.fillRect(0,0,w,h)
-        maskImage={id:crypto.randomUUID(),dataUrl:mask.toDataURL('image/png')}
+        maskImage={id:crypto.randomUUID(),dataUrl:mask.toDataURL('image/png'),regionMode:'pair' as const,lockOutside:false}
       }
       useStore.setState({inputImages,maskImage,editingId:index===0?state.editingId:undefined})
       close()
-      toast(redraw?'选区已带回，请填写修改要求后点生成':'已用合成图替换当前参考图','success')
+      if(!redraw)toast('已用合成图替换当前参考图','success')
     }catch{toast('处理失败，请缩小底图后再试','error')}
     finally{setBusy(false)}
   }
@@ -237,10 +237,10 @@ function Editor({src}:{src:string}){
         <button onClick={()=>{commit(empty);setTool('圈选')}}>清空</button>
         <button aria-pressed={original} onClick={()=>compare(!original)}>{original?'返回编辑':'原图'}</button>
       </div>
-      <div className="cut-row tools">{tools.map(([name,Icon])=><button key={name} disabled={original || (name==='调整'&&!l)} aria-pressed={tool===name} onClick={()=>{
+      <div className="cut-row tools">{tools.filter(([name])=>l || (name!=='置入' && name!=='调整')).map(([name,Icon])=><button key={name} disabled={original} aria-pressed={tool===name} onClick={()=>{
         if(name==='置入'){if(bounds())insert.current?.click();else toast('请先圈选区域','info')}
         else setTool(name)
-      }}><Icon size={18}/>{name}</button>)}</div>
+      }}><Icon size={22} strokeWidth={1.7}/>{name==='置入'?'换图':name}</button>)}</div>
       <input type="file" hidden ref={insert} accept="image/*" onChange={e=>load(e)}/>
       {tool==='调整'&&l ? <>
         <div className="cut-row">{(['scale','angle','alpha'] as const).map((key,i)=><button key={key} aria-pressed={property===key} onClick={()=>change(key)}>{['大小','旋转','透明度'][i]}</button>)}
@@ -250,14 +250,14 @@ function Editor({src}:{src:string}){
           onPointerUp={()=>{if(draft)commit(draft)}} onKeyUp={()=>{if(draft)commit(draft)}}/>
           {property==='angle'?l.angle+'°':Math.round(l[property]*100)+'%'}</div>
       </> : tool==='画笔'||tool==='擦除'?<div className="cut-row">笔宽<input type="range" min={3} max={100} value={width} onChange={e=>brush(+e.target.value)}/>{width}</div>:
-      <p>圈选后点「局部重绘」，填写修改要求。生成后只替换选区，圈外保留原图。</p>}
+      <p>圈出要修改的位置，再点「完成圈选」</p>}
       <div className="cut-row actions">
         <button disabled={busy||original} onClick={()=>{
           if(l)return finish(false)
           if(bounds())insert.current?.click()
           else toast('请先圈选要替换的区域','info')
         }}>{l?'完成替换':'选图替换'}</button>
-        <button disabled={busy||original} onClick={()=>finish(true)}>局部重绘 →</button>
+        <button disabled={busy||original} onClick={()=>finish(true)}>完成圈选 →</button>
       </div>
     </div>
   </section>

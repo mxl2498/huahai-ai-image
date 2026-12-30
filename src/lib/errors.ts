@@ -15,6 +15,10 @@
   }
   if (/quota|insufficient|余额不足/i.test(msg)) return '额度不足，请检查供应商账户余额'
   if (/violation|safety|content_policy|moderation/i.test(msg)) return '内容审核未通过，请调整提示词或参考图'
+  if(code==='400'||code==='422'){
+    if(/aspect.?ratio|宽高比|比例/i.test(msg))return '当前模型不支持此比例，请切换画面比例'
+    if(/image.?size|\bsize\b|pixels|dimension|分辨率|尺寸/i.test(msg))return '当前接口不接受此尺寸，请调整宽高或分辨率'
+  }
   if (code) return (labels[code] || (code.startsWith('5') ? '供应商服务暂时异常，请先核对任务记录' : '供应商请求失败，请检查配置')) + '（HTTP ' + code + '）'
   if (/timeout|abort|超时/i.test(msg)) return '请求超时，请先检查供应商任务记录'
   if (/network|fetch|连接中断|offline|socket/i.test(msg)) return '网络连接中断，请检查网络并核对供应商任务记录'

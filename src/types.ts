@@ -12,9 +12,39 @@ export interface ProviderConfig {
    * - openai（默认）：统一 OpenAI 兼容生图 /v1/images/generations + /v1/images/edits
    * - grsai：GRSAI 专属接口 /v1/api/generate（参数 model/prompt/images/aspectRatio/replyType）
    */
-  apiStyle?: 'openai' | 'grsai'
+  apiStyle?: 'openai' | 'grsai' | 'gemini'
   /** 站点文档支持的模型清单（无 /v1/models 接口时作为内置列表兜底） */
   builtinModels?: string[]
+  /** 能力声明，未填写时按接口类型采用保守默认值 */
+  supportsCustomSize?: boolean
+  supportsCustomRatio?: boolean
+  supportedRatios?: string[]
+  supportedResolutions?: Array<'1k' | '2k' | '4k'>
+}
+
+export interface ImageCapabilities {
+  ratios: string[]
+  supportsCustomSize: boolean
+  supportsCustomRatio: boolean
+  resolutions: Array<'1k' | '2k' | '4k'>
+}
+
+export function getImageCapabilities(settings: { provider: string; model: string; customProviders?: ProviderConfig[] }): ImageCapabilities {
+  const provider = getProviderConfig(settings)
+  const banana = isBanana3(settings.model)
+  const native = provider?.apiStyle === 'gemini'
+  const openai = (provider?.apiStyle ?? 'openai') === 'openai'
+  const long = banana || (native && /banana[-_. ]?2[.]1|3[.]1-flash-image/i.test(settings.model))
+  const standard = (native || banana) ? SUPPORTED_RATIOS.filter(r=>!['2:1','1:2','9:21'].includes(r)) : SUPPORTED_RATIOS
+  const ratios = [...new Set(['auto',...(provider?.supportedRatios?.length ? provider.supportedRatios :
+    [...standard,...(long ? Object.keys(BANANA_LONG) : [])])])].filter(r=>long || !BANANA_LONG[r])
+  const fixed = native && /2[.]5-flash-image/i.test(settings.model)
+  return {
+    ratios,
+    supportsCustomSize: !native && (provider?.supportsCustomSize ?? (openai && !banana)),
+    supportsCustomRatio: !native && (provider?.supportsCustomRatio ?? (openai && !banana)),
+    resolutions: fixed ? ['1k'] : provider?.supportedResolutions?.length ? provider.supportedResolutions : ['1k','2k','4k'],
+  }
 }
 
 /** 默认供应商（可删除，但恢复出厂即还原）。model 留空：不预设默认模型，由用户拉取或手动输入 */
@@ -23,7 +53,7 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
     key: 'grsai',
     label: 'GRSAI',
     baseUrl: 'https://grsaiapi.com',
-    // GRSAI 未开放模型列表接口：默认 gpt-image-2，其他模型由用户手动输入
+    // 默认模型可通过模型列表或手动输入修改
     model: 'gpt-image-2',
     isAsync: false,
     apiStyle: 'grsai',
@@ -112,6 +142,12 @@ export const DEFAULT_PARAMS: TaskParams = {
 }
 
 // ===== 输入图片 =====
+export type RegionMode = 'pair' | 'marked' | 'mask'
+export interface RegionOptions {
+  regionMode?: RegionMode
+  lockOutside?: boolean
+}
+
 export interface InputImage {
   markedRegion?: boolean
   id: string
@@ -144,10 +180,10 @@ export interface TaskRecord {
   favorite?: boolean
   parentId?: string
   history?: string[]
-  job?: {
+  job?: RegionOptions & {
     model: string
     baseUrl: string
-    mode: 'async' | 'grsai' | 'openai'
+    mode: 'async' | 'grsai' | 'openai' | 'gemini'
     inputs: InputImage[]
     mask?: string
     collage: boolean
