@@ -3,7 +3,7 @@ import { explainError } from './lib/errors'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AppSettings, TaskParams, InputImage, RegionOptions, TaskRecord, PhotoLibraryImage, Folder } from './types'
-import { DEFAULT_SETTINGS, DEFAULT_PARAMS, getProviderConfig } from './types'
+import { MAX_BATCH, DEFAULT_SETTINGS, DEFAULT_PARAMS, getProviderConfig } from './types'
 import { compatibleParams, sizeError } from './lib/size'
 import { planEdit, editPrompt } from './lib/editPlan'
 import { renderRegion } from './lib/region'
@@ -872,7 +872,9 @@ export async function submitTask() {
   const invalid=sizeError(settings,params.size,params.resolution)
   if(invalid)return showToast(invalid,'error')
   if (!prompt.trim() && !inputImages.length) return showToast('请输入提示词或添加参考图','error')
-  if (tasks.slice(999).some(active)) return showToast('队列已满，请等待任务完成','error')
+  const count=params.n
+  if(!Number.isInteger(count)||count<1||count>MAX_BATCH)return showToast('请输入 1–'+MAX_BATCH+' 的整数','error')
+  if (tasks.slice(1000-count).some(active)) return showToast('队列已满，请等待任务完成','error')
   if ((maskImage || inputImages.some(img=>img.markedRegion)) && !prompt.trim()) return showToast('请描述标记区域要改成什么','info')
   if (maskImage?.regionMode === 'pair' && inputImages.length >= 16) return showToast('双图改图需为标注图留一个位置，请移除一张参考图','info')
   if (maskImage && !inputImages.length) return showToast('请先添加局部重绘底图','error')
@@ -885,20 +887,21 @@ export async function submitTask() {
   const parent=tasks.find(t=>t.id===useStore.getState().editingId)
   if (useStore.getState().editingId && !parent) return showToast('上一版已删除，请结束改图后重新开始','error')
   if (parent && !prompt.trim()) return showToast('请描述这次想修改的内容','info')
-  const task: TaskRecord = {
-    parentId:parent?.id, history:parent ? [...(parent.history || []),parent.prompt].slice(-12) : [],
-    id:genId(), provider:settings.provider, job, prompt:prompt.trim(), params:{...params},
+  const batchId=count>1?genId():undefined
+  const batch=Array.from({length:count}, ():TaskRecord => ({
+    batchId, parentId:parent?.id, history:parent ? [...(parent.history || []),parent.prompt].slice(-12) : [],
+    id:genId(), provider:settings.provider, job, prompt:prompt.trim(), params:{...params,n:1},
     inputImageIds:inputImages.map(i => i.id), inputRemoteUrls:[], outputUrls:[],
     status:'submitted', error:null, progress:0, createdAt:Date.now(), finishedAt:null, elapsed:null,
-  }
-  setTasks([task,...tasks])
+  }))
+  setTasks([...batch,...tasks])
   hapticImpact('medium')
   try {
     await persistQueue()
-    showToast(navigator.onLine ? '已加入生成队列' : '已排队，联网后继续','info')
+    showToast(navigator.onLine ? (count>1?count+' 张已排队，最多同时生成 '+concurrency+' 张':'已加入生成队列') : '已排队，联网后继续','info')
     pump()
   } catch (err) {
-    patch(task.id,{status:'failed',error:explainError(err)})
+    for(const item of batch)patch(item.id,{status:'failed',error:explainError(err)})
     showToast(explainError(err),'error')
   }
 }
@@ -1000,8 +1003,12 @@ async function run(t:TaskRecord) {
     }
     patch(id,{...result,compositeInputUrl,status:'completed',progress:100,finishedAt:Date.now(),elapsed:Date.now()-started})
     const msg = '生成完成，共 '+result.outputUrls!.length+' 张图片'
-    useStore.getState().showToast(msg,'success')
-    if (document.hidden) notifyTaskComplete('花海 AI',msg,Date.now()%100000)
+    const siblings=t.batchId ? useStore.getState().tasks.filter(x=>x.batchId===t.batchId) : []
+    if(!siblings.some(active)){
+      const summary=siblings.length ? '本批已完成 '+siblings.filter(x=>x.status==='completed').length+' / '+siblings.length+' 个任务' : msg
+      useStore.getState().showToast(summary,'success')
+      if (document.hidden) notifyTaskComplete('花海 AI',summary,Date.now()%100000)
+    }
   } catch (err) {
     if (!taskById(id)) return
     const uncertain = sent && !taskById(id)?.remoteTaskId && !/HTTP 4(?!08)/.test(String(err))

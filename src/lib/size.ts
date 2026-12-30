@@ -1,4 +1,4 @@
-import { RESOLUTION_MAP, BANANA_LONG, getImageCapabilities, getProviderConfig, isBanana3, type AppSettings, type TaskParams, type PrintSpec } from '../types'
+import { MAX_BATCH, RESOLUTION_MAP, BANANA_LONG, getImageCapabilities, getProviderConfig, isBanana3, type AppSettings, type TaskParams, type PrintSpec } from '../types'
 
 const SIZE_PATTERN = /^\s*(\d+)\s*[xX×]\s*(\d+)\s*$/
 const RATIO_ONLY_PATTERN = /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/
@@ -241,5 +241,5 @@ export function compatibleParams(settings:AppSettings,params:TaskParams):TaskPar
   const resolution=caps.resolutions.includes(params.resolution)?params.resolution:caps.resolutions[0]
   const size=params.print ? matchPrint(settings,params.print,resolution)?.size ?? 'auto'
     : sizeError(settings,params.size,resolution)?'auto':params.size
-  return {...params,size,resolution,n:getProviderConfig(settings)?.apiStyle==='gemini'?1:params.n}
+  return {...params,size,resolution,n:Number.isInteger(params.n) && params.n>0 && params.n<=MAX_BATCH ? params.n : 1}
 }

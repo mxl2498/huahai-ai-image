@@ -4,7 +4,7 @@ import DesignTools from './DesignTools'
 import QuickModel from './QuickModel'
 import { ideas } from './Inspiration'
 import { requestPixels } from '../lib/size'
-import { getImageCapabilities, getProviderConfig } from '../types'
+import { MAX_BATCH, getImageCapabilities, getProviderConfig } from '../types'
 import { ImagePlus, SlidersHorizontal, WandSparkles, Shuffle, Expand, Ban } from 'lucide-react'
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useCloseOnEscape } from '../hooks/useCloseOnEscape'
@@ -28,6 +28,15 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
   const showToast = useStore((s) => s.showToast)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [countDraft,setCountDraft]=useState('')
+  const countDialog=useRef<HTMLDialogElement>(null)
+  const customCount=()=>{
+    setCountDraft(String(params.n))
+    countDialog.current?.showModal()
+    countDialog.current?.querySelector('input')?.select()
+  }
+  const count=Number(countDraft)
+  const validCount=Number.isInteger(count) && count>=1 && count<=MAX_BATCH
   const [modelOpen,showModel]=useState(false)
   const [expanded,expand]=useState(false)
   const [excluding,exclude]=useState(false)
@@ -143,7 +152,13 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
     }
   }
 
-  const doSubmit = async () => {
+  const doSubmit = () => {
+    if(params.n>4 && settings.apiKey){
+      useStore.getState().setConfirmDialog({title:'生成 '+params.n+' 张图片？',message:'将分别提交 '+params.n+' 次单图请求，供应商可能逐次计费。',variant:'primary',action:()=>void enqueue()})
+    }else void enqueue()
+  }
+
+  const enqueue = async () => {
     if (submitting) return
     if (!settings.apiKey) {
       setShowSettings(true)
@@ -166,6 +181,14 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
 
   return (
     <>
+      <dialog ref={countDialog} className="count-dialog" aria-label="自定义张数">
+        <form onSubmit={e=>{e.preventDefault();if(validCount){setParams({n:count});countDialog.current?.close()}}}>
+          <label>自定义张数<input aria-label="自定义张数" type="number" inputMode="numeric" min={1} max={MAX_BATCH} step={1}
+            value={countDraft} onChange={e=>setCountDraft(e.target.value)} onFocus={e=>e.target.select()}/></label>
+          <p>{validCount?'每张单独请求，最多同时生成 2 张。':'请输入 1–'+MAX_BATCH+' 的整数'}</p>
+          <div className="choices"><button type="button" onClick={()=>countDialog.current?.close()}>取消</button><button disabled={!validCount} type="submit">确定</button></div>
+        </form>
+      </dialog>
       {modelOpen && <QuickModel close={()=>showModel(false)}/>}
       {expanded && <section className="full-prompt" role="dialog" aria-label="完整提示词">
         <div className="section-label"><h2>画面描述</h2><button onClick={()=>expand(false)}>完成</button></div>
@@ -261,15 +284,16 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
           </div>
           {excluding && <div className="negative"><input aria-label="排除内容" placeholder="例如：水印、多余文字、杂乱背景" value={params.exclude||''} onChange={e=>setParams({exclude:e.target.value})}/><button onClick={()=>{setParams({exclude:''});exclude(false)}}>清除</button></div>}
           </div>
-          <div className="fast-controls" style={{gridTemplateColumns:'1fr '+(!fixed&&caps.resolutions.length>1?'1fr ':'')+(!native?'.95fr ':'')+'1.85fr'}}>
+          <div className="fast-controls" style={{gridTemplateColumns:'1fr '+(!fixed&&caps.resolutions.length>1?'1fr ':'')+'1fr 1.85fr'}}>
 
             <button onClick={()=>setShowParams(true)}><small>比例</small><b>{ratioLabel}</b></button>
             {!fixed && caps.resolutions.length>1 && <label>分辨率<select aria-label="分辨率" value={params.resolution} onChange={e=>setParams({resolution:e.target.value as typeof params.resolution})}>
               {caps.resolutions.map(v=><option key={v} value={v}>{v.toUpperCase()}</option>)}</select></label>}
-            {!native && <label>张数<select aria-label="张数" value={params.n} onChange={e=>setParams({n:+e.target.value})}>
-              {[1,2,3,4].map(n=><option key={n} value={n}>{n} 张</option>)}</select></label>}
+            <label>张数<select aria-label="张数" value={params.n} onChange={e=>e.target.value==='custom'?customCount():setParams({n:+e.target.value})}>
+              {[1,2,3,4,...(params.n>4?[params.n]:[])].map(n=><option key={n} value={n}>{n} 张</option>)}
+              <option value="custom">自定义…</option></select></label>
           <button className="primary generate" onClick={doSubmit} disabled={submitting || !!(settings.apiKey && !canSubmit)}>
-            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? (maskImage?'开始改图':editingId?'生成修改版':params.n>1?`生成 ${params.n} 张`:'生成图片') : '连接模型'}
+            <WandSparkles size={18}/>{submitting ? '生成中…' : settings.apiKey ? (params.n>1?`生成 ${params.n} 张`:maskImage?'开始改图':editingId?'生成修改版':'生成图片') : '连接模型'}
           </button>
           </div>
 
@@ -302,7 +326,7 @@ export default function CreatePanel({ gallery, submitting, setSubmitting }: { ga
                 </svg>
               </button>
             </div>
-            <ParamPanel compact />
+            <ParamPanel compact onCustomCount={customCount} />
             {quickSize && <p className="version">参考尺寸 {quickSize.replace('x',' × ')} px · 以模型输出为准</p>}
             <button className="primary w-full mt-5" onClick={() => setShowParams(false)}>完成</button>
           </div>

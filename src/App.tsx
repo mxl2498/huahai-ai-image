@@ -26,6 +26,43 @@ import Toast from './components/Toast'
 import UpdateBanner from './components/UpdateBanner'
 
 export default function App() {
+  useEffect(() => {
+    const root=document.documentElement
+    const viewport=window.visualViewport
+    const height=()=>viewport?.height ?? window.innerHeight
+    let baseline=height()
+    let frame=0
+    const update=(visible:boolean)=>{
+      root.classList.toggle('ime-visible',visible)
+      cancelAnimationFrame(frame)
+      if(visible)frame=requestAnimationFrame(()=>{
+        const el=document.activeElement
+        if(el?.matches('#prompt,.negative input'))el.scrollIntoView({block:'center'})
+      })
+    }
+    const show=()=>update(true)
+    const hide=()=>update(false)
+    const resize=()=>{
+      if(!document.activeElement?.matches('textarea,input,[contenteditable=true]')){
+        baseline=height()
+        hide()
+      }else if(baseline-height()>100)show()
+      else if(!isNative())hide()
+    }
+    window.addEventListener('keyboardWillShow',show)
+    window.addEventListener('keyboardDidShow',show)
+    window.addEventListener('keyboardDidHide',hide)
+    window.addEventListener('resize',resize)
+    viewport?.addEventListener('resize',resize)
+    return ()=>{
+      window.removeEventListener('keyboardWillShow',show)
+      window.removeEventListener('keyboardDidShow',show)
+      window.removeEventListener('keyboardDidHide',hide)
+      window.removeEventListener('resize',resize)
+      viewport?.removeEventListener('resize',resize)
+      hide()
+    }
+  },[])
   const setSettings = useStore((s) => s.setSettings)
   const showToast = useStore((s) => s.showToast)
   const [submitting, setSubmitting] = useState(false)

@@ -78,7 +78,7 @@ function ParamRow({ label, children }: { label: string; children: React.ReactNod
 }
 
 /** 遮罩图帮助弹窗 */
-export default function ParamPanel({ compact = false }: { compact?: boolean }) {
+export default function ParamPanel({ compact = false, onCustomCount }: { compact?: boolean; onCustomCount?:()=>void }) {
   const settings = useStore((s) => s.settings)
   const capabilities = getImageCapabilities(settings)
   const inputImages = useStore((s) => s.inputImages)
@@ -367,11 +367,13 @@ export default function ParamPanel({ compact = false }: { compact?: boolean }) {
               <div className="choices">{capabilities.resolutions.map(resolution =>
             <button key={resolution} aria-pressed={params.resolution === resolution} onClick={() => setParams({ resolution })}>{resolution.toUpperCase()}</button>)}</div>
         </ParamRow>}
-        {getProviderConfig(settings)?.apiStyle!=='gemini' && <>
         <ParamRow label="数量">
           <div className="choices">{[1,2,3,4].map(n =>
-            <button key={n} aria-pressed={params.n === n} onClick={() => setParams({ n })}>{n} 张</button>)}</div>
+            <button key={n} aria-pressed={params.n === n} onClick={() => setParams({ n })}>{n} 张</button>)}
+            <button aria-pressed={params.n>4} onClick={()=>onCustomCount?.()}>{params.n>4?params.n+' 张':'自定'}</button>
+          </div>
         </ParamRow>
+        {getProviderConfig(settings)?.apiStyle!=='gemini' && <>
         <details className="advanced-params">
           <summary>高级设置<small>{{auto:'自动画质',low:'快速',medium:'平衡',high:'精细'}[params.quality]} · {params.output_format.toUpperCase()}</small><ChevronDown size={16}/></summary>
           <ParamRow label="质量">

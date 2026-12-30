@@ -34,7 +34,7 @@ test('Switching provider removes invalid values or rematches a print order',()=>
   for(const size of ['7:3','1200x640'])assert.equal(compatibleParams(native,{...DEFAULT_PARAMS,size}).size,'auto')
   assert.equal(compatibleParams(open,{...DEFAULT_PARAMS,size:'8:1'}).size,'auto')
   const p=compatibleParams(native,{...DEFAULT_PARAMS,print:spec,n:4})
-  assert.equal(p.size,'4:1');assert.equal(p.print,spec);assert.equal(p.n,1)
+  assert.equal(p.size,'4:1');assert.equal(p.print,spec);assert.equal(p.n,4)
   assert.deepEqual(getImageCapabilities({...native,model:'gemini-2.5-flash-image'}).resolutions,['1k'])
 })
 test('Gemini native sends original and annotation in order, returns image only',async t=>{

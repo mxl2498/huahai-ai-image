@@ -14,7 +14,11 @@ export default function Lightbox({onEdit}:{onEdit:()=>void}) {
   const [working,busy]=useState(false)
   const lightboxImageUrl = useStore((s) => s.lightboxImageUrl)
   const lightboxImageList = useStore((s) => s.lightboxImageList)
-  const lightboxTaskId = useStore((s) => s.lightboxTaskId)
+  const openedId = useStore((s) => s.lightboxTaskId)
+  const opened = useStore(s=>s.tasks.find(t=>t.id===openedId))
+  const lightboxTaskId = useStore(s=>opened?.batchId && s.lightboxImageUrl
+    ? s.tasks.find(t=>t.batchId===opened.batchId && t.outputUrls.includes(s.lightboxImageUrl!))?.id
+    : openedId)
   const setLightboxImageUrl = useStore((s) => s.setLightboxImageUrl)
   const tasks = useStore((s) => s.tasks)
   const source=tasks.find(t=>t.id===lightboxTaskId)

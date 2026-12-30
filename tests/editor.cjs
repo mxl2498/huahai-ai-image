@@ -9,7 +9,7 @@ const errors=[],requests=[]
 p.on('pageerror',e=>errors.push(e.message))
 await p.route('**/*',r=>{
 const u=new URL(r.request().url())
-if(u.pathname.endsWith('/generate')){requests.push(r.request().postDataJSON());return r.fulfill({json:{status:'succeeded',results:[{url:'https://local.test/print-0.svg'},{url:'https://local.test/print-1.svg'}]}})}
+if(u.pathname.endsWith('/generate')){requests.push(r.request().postDataJSON());return r.fulfill({json:{status:'succeeded',results:[{url:'https://local.test/print-'+(requests.length-1)+'.svg'}]}})}
 if(u.hostname!=='local.test')return r.abort()
 const path='dist'+(u.pathname==='/'?'/index.html':u.pathname)
 return fs.existsSync(path)?r.fulfill({path}):r.abort()
@@ -81,6 +81,9 @@ await p.click('.send-preview button')
 assert.equal(requests.length,0)
 await p.click('.generate')
 await p.waitForSelector('img[alt="生成结果"]',{timeout:10000})
+await p.waitForSelector('.stage-pages')
+assert.equal(requests.length,2)
+assert.deepEqual(requests[1].images,preview)
 assert.deepEqual(requests[0].images,preview)
 assert.equal(requests[0].prompt,previewText)
 assert(!('mask' in requests[0]))

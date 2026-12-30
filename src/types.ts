@@ -176,7 +176,10 @@ export interface PhotoLibraryImage {
 // ===== 任务记录 =====
 export type TaskStatus = 'submitted' | 'in_progress' | 'completed' | 'failed'
 
+export const MAX_BATCH = 32
+
 export interface TaskRecord {
+  batchId?: string
   favorite?: boolean
   parentId?: string
   history?: string[]
