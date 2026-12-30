@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['**']
-    tags: ['v*-preview']
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -15,6 +15,7 @@ jobs:
     timeout-minutes: 20
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,8 +31,14 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then [[ "$GITHUB_REF_NAME" == "v$version-preview" ]]; fi
+          channel=preview
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ "$GITHUB_REF_NAME" == "v$version" ]]; then channel=release
+            elif [[ "$GITHUB_REF_NAME" == "v$version-preview" ]]; then channel=preview
+            else echo "Tag must be v$version or v$version-preview"; exit 1; fi
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
           git rev-parse HEAD
       - run: |
           sed -i 's@https://registry.npmmirror.com/@https://registry.npmjs.org/@g' package-lock.json
@@ -50,8 +57,13 @@ jobs:
           cd android
           sed -i '/maven.aliyun.com/d' build.gradle
           sed -i 's@mirrors.cloud.tencent.com/gradle/@services.gradle.org/distributions/@;s/-all.zip/-bin.zip/' gradle/wrapper/gradle-wrapper.properties
-          bash gradlew --no-daemon -PcloudPreview :app:assembleDebug
-          cp app/build/outputs/apk/debug/*unsigned.apk "$RUNNER_TEMP/unsigned.apk"
+          if [[ "${{ steps.meta.outputs.channel }}" == release ]]; then
+            bash gradlew --no-daemon :app:assembleRelease
+            cp app/build/outputs/apk/release/*unsigned.apk "$RUNNER_TEMP/unsigned.apk"
+          else
+            bash gradlew --no-daemon -PcloudPreview :app:assembleDebug
+            cp app/build/outputs/apk/debug/*unsigned.apk "$RUNNER_TEMP/unsigned.apk"
+          fi
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
         with:
@@ -67,7 +79,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      APK: Huahai-Studio-${{ needs.check.outputs.version }}-preview.apk
+      APK: ${{ needs.check.outputs.channel == 'release' && 'huahai-ai-image-' || 'Huahai-Studio-' }}${{ needs.check.outputs.version }}${{ needs.check.outputs.channel == 'release' && '-android' || '-preview' }}.apk
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -76,6 +88,7 @@ jobs:
         env:
           KEY_DATA: ${{ secrets.PREVIEW_KEYSTORE_B64 }}
           VERSION: ${{ needs.check.outputs.version }}
+          CHANNEL: ${{ needs.check.outputs.channel }}
         run: |
           set -euo pipefail
           umask 077
@@ -87,13 +100,17 @@ jobs:
           apksigner sign --ks "$RUNNER_TEMP/signing.ks" --ks-key-alias androiddebugkey --ks-pass pass:android --out "$APK" aligned.apk
           apksigner verify --print-certs "$APK" | grep -F 'SHA-256 digest: d8f486d5d6773da6239818c92455f783bb3b6917cbcdc80893c58ca6afb62947'
           aapt dump badging "$APK" > info
-          grep -F "package: name='com.huahai.aigen.preview'" info | grep -F "versionName='$VERSION-preview'"
+          if [[ "$CHANNEL" == release ]]; then
+            grep -F "package: name='com.huahai.aigen'" info | grep -F "versionName='$VERSION'"
+          else
+            grep -F "package: name='com.huahai.aigen.preview'" info | grep -F "versionName='$VERSION-preview'"
+          fi
           if grep -q application-debuggable info; then exit 1; fi
           sha256sum "$APK" > "$APK.sha256"
           cat "$APK.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: Huahai-Studio-${{ needs.check.outputs.version }}-preview
+          name: release-${{ needs.check.outputs.version }}-${{ needs.check.outputs.channel }}
           path: |
             Huahai-*.apk
             Huahai-*.apk.sha256
@@ -109,10 +126,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Huahai-Studio-${{ needs.check.outputs.version }}-preview
+          name: release-${{ needs.check.outputs.version }}-${{ needs.check.outputs.channel }}
       - name: Publish verified prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c *.sha256
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "花海 AI Studio $GITHUB_REF_NAME" --generate-notes *.apk *.sha256
+          if [[ "${{ needs.check.outputs.channel }}" == release ]]; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "花海 AI Studio $GITHUB_REF_NAME" --generate-notes *.apk *.sha256
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "花海 AI Studio $GITHUB_REF_NAME" --generate-notes *.apk *.sha256
+          fi
